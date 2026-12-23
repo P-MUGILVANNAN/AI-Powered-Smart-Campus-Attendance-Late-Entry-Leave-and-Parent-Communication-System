@@ -82,7 +82,10 @@ const userSchema = new Schema<IUser>(
   { timestamps: true }
 );
 
-userSchema.index({ institutionId: 1, institutionalId: 1 }, { unique: true, sparse: true });
+userSchema.index(
+  { institutionId: 1, institutionalId: 1 },
+  { unique: true, partialFilterExpression: { institutionalId: { $type: 'string' } } }
+);
 userSchema.index({ institutionId: 1, role: 1 });
 
 userSchema.methods.comparePassword = async function (candidatePassword: string): Promise<boolean> {

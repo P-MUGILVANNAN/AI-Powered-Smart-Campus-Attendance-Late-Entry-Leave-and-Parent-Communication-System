@@ -121,11 +121,17 @@ flowchart LR
 ## 23–27. AI Architecture, Dataset, Features, Algorithms, Training & Evaluation
 - **Dataset:** Synthetic 2,400-row multi-semester demonstration dataset (`SYNTHETIC_DEMONSTRATION_DATA`), 1,200 distinct students × 2 semesters, zero personal/demographic inputs.
 - **Features:** `current_attendance_pct`, `total_conducted`, `total_attended`, `total_absent`, `recent_7d_pct`, `recent_14d_pct`, `recent_30d_pct`, `attendance_trend_delta`, `late_arrivals`, `approved_leave_days`, `consecutive_absences`, `remaining_periods`.
-- **Algorithms:** `RandomForestClassifier` (selected over `LogisticRegression` & `GradientBoostingClassifier`), `RandomForestRegressor` / `LinearRegression` / `GradientBoostingRegressor`, `IsolationForest`, and `TF-IDF + LogisticRegression` (18 intent classes, 34 training examples).
+- **Algorithms:** `RandomForestClassifier` (selected over `LogisticRegression` & `GradientBoostingClassifier`), `RandomForestRegressor` / `LinearRegression` / `GradientBoostingRegressor`, `IsolationForest`, and `TF-IDF + LogisticRegression` (18 intent classes, 53 training examples covering English & Tanglish).
 - **Evaluations:** Chronological (Sem 1 train/val, Sem 2 test: Acc `0.8892`, F1 `0.8388`, ROC-AUC `0.9620`) and Student-Disjoint (960 train students, 240 unseen test students: Acc `0.9104`, F1 `0.8608`, ROC-AUC `0.9648`).
 
 ## 28–35. API, Installation, Env, Seeder, Startup, Testing & Deployment
-See [README.md](file:///d:/PROJECTS/AI%20Powered%20Smart%20Campus%20Attendance%20Late%20Entry%20Leave%20and%20Parent%20Communication%20System/README.md) and `/api/v1/docs` (Swagger).
+See [README.md](../README.md) and `/api/v1/docs` (Swagger).
+
+### Portable Troubleshooting & Persistent MongoDB Notes
+- **Persistent MongoDB:** Configure `MONGODB_URI=mongodb://127.0.0.1:27017/campus_sync_ai` in `backend/.env` for local `mongod` or Docker MongoDB (`docker compose up -d mongodb`), or use a MongoDB Atlas connection string.
+- **Port Conflicts:** Ensure ports `5173` (Frontend), `5000` (Backend), and `8000` (AI Service) are free before starting services.
+- **Optional External Channels (SMTP / SMS / WhatsApp):** Optional future integrations, disabled by default (`EXTERNAL_NOTIFICATIONS_ENABLED=false`). In-app notifications, Socket.IO real-time updates, and direct messaging operate without external credentials.
+- **Local AI Startup & Seeding:** Start FastAPI (`uvicorn app.main:app --port 8000`) and run `npm run seed:ai` inside `backend/` to populate `StudentRiskAssessment`, `AttendancePrediction`, and `AIRecommendation` from live MongoDB attendance history.
 
 ## 36. Known Limitations, 37. Future Enhancements, 38. Conclusion
 - External SMTP/SMS/WhatsApp providers require production credentials (`OUTBOX_DEV` used in development).

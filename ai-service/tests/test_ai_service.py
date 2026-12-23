@@ -119,3 +119,24 @@ def test_late_absence_anomaly_leave_and_recommendations():
     )
     assert rec_res.status_code == 200
     assert len(rec_res.json()["recommendations"]) >= 2
+
+
+def test_tanglish_paraphrases_and_unknown_fallback():
+    tanglish_res = client.post(
+        "/assistant/intent",
+        json={
+            "query": "Ennoda attendance evlo iruku?",
+            "role": "STUDENT",
+            "context": {"studentSummary": {"overall": {"percentage": 84.5, "totalAttended": 84.5, "totalConducted": 100, "requiredPercentage": 75}}},
+        },
+    )
+    assert tanglish_res.status_code == 200
+    assert tanglish_res.json()["intent"] == "CURRENT_ATTENDANCE"
+    assert "84.5%" in tanglish_res.json()["answer"]
+
+    unknown_res = client.post(
+        "/assistant/intent",
+        json={"query": "xyzzy foobar quantum pizza", "role": "STUDENT", "context": {}},
+    )
+    assert unknown_res.status_code == 200
+    assert unknown_res.json()["intent"] == "UNKNOWN_FALLBACK"

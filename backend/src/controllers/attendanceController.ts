@@ -22,6 +22,31 @@ import {
 } from '../models';
 import { getStudentAttendanceSummary } from '../services/attendanceCalculationService';
 import { emitToInstitution, emitToUser } from '../sockets/socketManager';
+import axios from 'axios';
+import { env } from '../config/env';
+
+async function refreshStudentPredictionSafe(studentId: string): Promise<void> {
+  try {
+    const stu = await Student.findById(studentId).lean();
+    if (!stu) return;
+    const summary = await getStudentAttendanceSummary(stu.institutionId, stu._id, stu.semesterId);
+    if (summary.overall.totalConducted < 5) return;
+    await axios.post(
+      `${env.AI_SERVICE_URL}/predict/attendance-risk`,
+      {
+        student_id: stu._id.toString(),
+        current_attendance_pct: summary.overall.percentage ?? 0,
+        total_conducted: summary.overall.totalConducted,
+        total_attended: summary.overall.totalAttended,
+        total_absent: summary.overall.absentCount,
+        required_pct: summary.overall.requiredPercentage,
+      },
+      { timeout: 3000, headers: { 'x-ai-service-secret': env.AI_SERVICE_SECRET } }
+    );
+  } catch {
+    // Graceful degradation when AI service is unavailable
+  }
+}
 
 function formatDateString(date: Date): string {
   return date.toISOString().split('T')[0];
@@ -559,6 +584,7 @@ export const reviewCorrection = asyncHandler(async (req: Request, res: Response)
         markedByMethod: 'CORRECTION',
       },
     });
+    void refreshStudentPredictionSafe(correction.studentId.toString());
   }
 
   await AuditLog.create({

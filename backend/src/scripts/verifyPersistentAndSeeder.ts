@@ -2,9 +2,11 @@ import fs from 'fs';
 import path from 'path';
 import mongoose from 'mongoose';
 import request from 'supertest';
+import ExcelJS from 'exceljs';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { createApp } from '../app';
 import { seedDatabase } from '../seeders/seedCore';
+import { seedAiPredictions } from '../seeders/seedAi';
 import { REPORT_TYPES } from '../controllers/reportController';
 import { JOB_DEFINITIONS, runJobManually } from '../jobs/scheduler';
 import { env } from '../config/env';
@@ -88,11 +90,16 @@ async function main() {
 
   console.log('--- RUNNING FULL 600-STUDENT SEEDER (RUN 1) ---');
   await seedDatabase({ studentCount: 600 });
+
+  console.log('--- RUNNING LIVE AI PREDICTION SEEDER (600 STUDENTS) ---');
+  const aiSeedReport = await seedAiPredictions();
+  console.log('AI_SEED_REPORT:', JSON.stringify(aiSeedReport));
   const countsRun1 = await getCounts();
   console.log('COUNTS_RUN_1:', JSON.stringify(countsRun1));
 
   console.log('--- RUNNING FULL 600-STUDENT SEEDER (RUN 2 - IDEMPOTENCY) ---');
   await seedDatabase({ studentCount: 600 });
+  await seedAiPredictions();
   const countsRun2 = await getCounts();
   console.log('COUNTS_RUN_2:', JSON.stringify(countsRun2));
 
@@ -134,15 +141,38 @@ async function main() {
       throw new Error(`Report ${rType} failed: ${jsonRes.status}`);
     }
 
+    const binaryParser = (res: any, callback: (err: Error | null, body: Buffer) => void) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (chunk: Buffer) => chunks.push(chunk));
+      res.on('end', () => callback(null, Buffer.concat(chunks)));
+    };
+
     const [csvRes, xlsxRes, pdfRes] = await Promise.all([
       request(app).get(`/api/v1/reports/${rType}/export?format=csv`).set('Authorization', `Bearer ${adminToken}`),
-      request(app).get(`/api/v1/reports/${rType}/export?format=excel`).set('Authorization', `Bearer ${adminToken}`),
-      request(app).get(`/api/v1/reports/${rType}/export?format=pdf`).set('Authorization', `Bearer ${adminToken}`),
+      request(app).get(`/api/v1/reports/${rType}/export?format=excel`).set('Authorization', `Bearer ${adminToken}`).buffer(true).parse(binaryParser),
+      request(app).get(`/api/v1/reports/${rType}/export?format=pdf`).set('Authorization', `Bearer ${adminToken}`).buffer(true).parse(binaryParser),
     ]);
 
     if (csvRes.status !== 200 || xlsxRes.status !== 200 || pdfRes.status !== 200) {
       throw new Error(`Export failed for ${rType}`);
     }
+
+    // Validate actual CSV, Excel, and PDF contents (not just HTTP 200 / non-zero bytes)
+    const csvLines = csvRes.text.trim().split('\n');
+    if (csvLines.length !== jsonRes.body.data.rows.length + 1) {
+      throw new Error(`CSV row count mismatch for ${rType}: expected ${jsonRes.body.data.rows.length + 1}, got ${csvLines.length}`);
+    }
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(xlsxRes.body as unknown as Parameters<typeof wb.xlsx.load>[0]);
+    const sheet = wb.getWorksheet('Report');
+    if (!sheet || sheet.rowCount !== jsonRes.body.data.rows.length + 1) {
+      throw new Error(`Excel row count mismatch for ${rType}: expected ${jsonRes.body.data.rows.length + 1}, got ${sheet?.rowCount}`);
+    }
+    const pdfStr = (pdfRes.body as Buffer).toString('latin1', 0, 16);
+    if (!pdfStr.startsWith('%PDF-')) {
+      throw new Error(`Invalid PDF header for ${rType}`);
+    }
+
     reportResults[rType] = {
       rows: jsonRes.body.data.rows.length,
       csv: csvRes.text.length,

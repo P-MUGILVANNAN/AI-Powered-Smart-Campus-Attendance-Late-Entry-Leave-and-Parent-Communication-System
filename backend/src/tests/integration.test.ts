@@ -1,3 +1,4 @@
+import http from 'http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
@@ -5,13 +6,19 @@ import request from 'supertest';
 import { createApp } from '../app';
 import { seedDatabase } from '../seeders/seedCore';
 import { calculateRecoveryMetrics } from '../services/attendanceCalculationService';
+import { dispatchSmsNotification, dispatchWhatsAppNotification } from '../notifications/notificationService';
+import { runJobManually } from '../jobs/scheduler';
 import {
   AcademicYear,
   AttendanceCorrection,
   AttendanceRecord,
   Department,
+  GatePass,
+  Holiday,
   Notification,
+  NotificationDelivery,
   QRSession,
+  RefreshSession,
   Section,
   Semester,
   Student,
@@ -392,5 +399,126 @@ describe('CampusSync AI End-to-End Integration Suite', () => {
     expect(jobRunRes.status).toBe(200);
     expect(deptReport.status).toBe(200);
     expect(deptReport.body.data.title).toContain('Department-wise');
+  });
+
+  it('Section 6 & 7: SMS/WhatsApp HTTP test doubles, retry, deduplication & background job DB outcomes', async () => {
+    const stu = await Student.findOne({ email: 'student@campussync.example' });
+    let shouldFail = false;
+
+    const mockServer = http.createServer((req, res) => {
+      if (shouldFail) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Provider outage' }));
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ id: 'MSG-MOCK-123', messages: [{ id: 'WA-MOCK-456' }] }));
+    });
+
+    await new Promise<void>((resolve) => mockServer.listen(0, '127.0.0.1', () => resolve()));
+    const addr = mockServer.address() as { port: number };
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+    process.env.EXTERNAL_NOTIFICATIONS_ENABLED = 'true';
+    process.env.SMS_PROVIDER = 'mock-sms';
+    process.env.SMS_API_KEY = 'test-key';
+    process.env.SMS_ENDPOINT_URL = `${baseUrl}/sms`;
+    process.env.WHATSAPP_PROVIDER = 'meta-mock';
+    process.env.WHATSAPP_ACCESS_TOKEN = 'test-wa-token';
+    process.env.WHATSAPP_ENDPOINT_URL = `${baseUrl}/wa`;
+
+    // Successful SMS + deduplication
+    await dispatchSmsNotification({
+      institutionId: stu!.institutionId.toString(),
+      recipientUserId: stu!.userId.toString(),
+      toPhone: '+919876543210',
+      bodyText: 'Test SMS alert',
+      deduplicationKey: 'sms-dedup-1',
+    });
+    await dispatchSmsNotification({
+      institutionId: stu!.institutionId.toString(),
+      recipientUserId: stu!.userId.toString(),
+      toPhone: '+919876543210',
+      bodyText: 'Duplicate SMS alert',
+      deduplicationKey: 'sms-dedup-1',
+    });
+    const smsCount = await NotificationDelivery.countDocuments({ deduplicationKey: 'sms-dedup-1' });
+    expect(smsCount).toBe(1);
+    const smsDoc = await NotificationDelivery.findOne({ deduplicationKey: 'sms-dedup-1' });
+    expect(smsDoc?.status).toBe('SENT');
+    expect(smsDoc?.providerResponse).toContain('MSG-MOCK-123');
+
+    // Successful WhatsApp template
+    await dispatchWhatsAppNotification({
+      institutionId: stu!.institutionId.toString(),
+      recipientUserId: stu!.userId.toString(),
+      toPhone: '+919876543210',
+      templateName: 'attendance_alert',
+      templateParams: ['Karthik', '85%'],
+      bodyText: 'WA alert',
+      deduplicationKey: 'wa-dedup-1',
+    });
+    const waDoc = await NotificationDelivery.findOne({ deduplicationKey: 'wa-dedup-1' });
+    expect(waDoc?.status).toBe('SENT');
+    expect(waDoc?.providerResponse).toContain('WA-MOCK-456');
+
+    // Provider 500 failure -> FAILED -> notification_retry job moves to QUEUED
+    shouldFail = true;
+    await dispatchSmsNotification({
+      institutionId: stu!.institutionId.toString(),
+      recipientUserId: stu!.userId.toString(),
+      toPhone: '+919876543210',
+      bodyText: 'Failing SMS',
+      deduplicationKey: 'sms-fail-1',
+    });
+    const failDoc = await NotificationDelivery.findOne({ deduplicationKey: 'sms-fail-1' });
+    expect(failDoc?.status).toBe('FAILED');
+
+    await runJobManually('notification_retry');
+    const retriedDoc = await NotificationDelivery.findOne({ deduplicationKey: 'sms-fail-1' });
+    expect(retriedDoc?.status).toBe('QUEUED');
+    expect(retriedDoc?.retryCount).toBe(1);
+
+    // Background job DB outcomes: gate_pass_expiry & refresh_session_cleanup
+    const expiredGp = await GatePass.create({
+      institutionId: stu!.institutionId,
+      studentId: stu!._id,
+      departmentId: stu!.departmentId,
+      sectionId: stu!.sectionId,
+      date: new Date(),
+      dateString: new Date().toISOString().split('T')[0],
+      requestedExitTime: '11:00',
+      reason: 'Expired pass fixture',
+      status: 'APPROVED',
+      passCode: 'GP-EXP-JOB-1',
+      qrToken: 'QR-EXP-JOB-1',
+      expiresAt: new Date(Date.now() - 60000),
+    });
+    await runJobManually('gate_pass_expiry');
+    const updatedGp = await GatePass.findById(expiredGp._id);
+    expect(updatedGp?.status).toBe('EXPIRED');
+
+    const expSession = await RefreshSession.create({
+      userId: stu!.userId,
+      tokenHash: 'expired-hash-job-test',
+      expiresAt: new Date(Date.now() - 60000),
+    });
+    await runJobManually('refresh_session_cleanup');
+    const goneSession = await RefreshSession.findById(expSession._id);
+    expect(goneSession).toBeNull();
+
+    // Holiday handling in daily_attendance_summary
+    const todayStr = new Date().toISOString().split('T')[0];
+    await Holiday.create({
+      institutionId: stu!.institutionId,
+      name: 'Test Holiday',
+      date: new Date(`${todayStr}T00:00:00.000Z`),
+      holidayType: 'INSTITUTIONAL',
+      affectsAttendance: true,
+    });
+    const holidayJob = await runJobManually('daily_attendance_summary');
+    expect(holidayJob?.lastSummary).toContain('Skipped: today is an academic holiday');
+
+    await new Promise<void>((resolve) => mockServer.close(() => resolve()));
   });
 });

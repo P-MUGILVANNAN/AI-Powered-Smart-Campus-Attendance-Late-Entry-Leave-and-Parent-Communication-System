@@ -68,28 +68,11 @@ export async function dispatchEmailNotification(params: {
     if (exists) return;
   }
 
-  const transporter = createTransporter();
+  const externalEnabled = process.env.EXTERNAL_NOTIFICATIONS_ENABLED === 'true';
+  const transporter = externalEnabled ? createTransporter() : null;
 
-  if (!transporter) {
-    await NotificationDelivery.create({
-      institutionId,
-      notificationId,
-      recipientUserId,
-      recipientAddress: toEmail,
-      channel: 'email',
-      subject,
-      body: bodyText,
-      status: env.NOTIFICATION_MODE === 'development' ? 'OUTBOX_DEV' : 'FAILED',
-      providerResponse:
-        env.NOTIFICATION_MODE === 'development'
-          ? 'Recorded in development notification outbox (SMTP not configured)'
-          : undefined,
-      errorMessage:
-        env.NOTIFICATION_MODE === 'development'
-          ? undefined
-          : 'SMTP credentials not configured in production',
-      deduplicationKey,
-    });
+  if (!externalEnabled || !transporter) {
+    // External email is optional and disabled by default; do not generate FAILED records.
     return;
   }
 
@@ -163,34 +146,22 @@ export async function dispatchSmsNotification(params: {
     return;
   }
 
+  const externalEnabled = process.env.EXTERNAL_NOTIFICATIONS_ENABLED === 'true';
+  const smsProvider = process.env.SMS_PROVIDER || env.SMS_PROVIDER;
+  const smsApiKey = process.env.SMS_API_KEY || env.SMS_API_KEY;
   const endpoint = process.env.SMS_ENDPOINT_URL;
-  if (!env.SMS_PROVIDER || !env.SMS_API_KEY || !endpoint) {
-    await NotificationDelivery.create({
-      institutionId,
-      notificationId,
-      recipientUserId,
-      recipientAddress: toPhone,
-      channel: 'sms',
-      body: bodyText,
-      status: env.NOTIFICATION_MODE === 'development' ? 'OUTBOX_DEV' : 'FAILED',
-      providerResponse:
-        env.NOTIFICATION_MODE === 'development'
-          ? 'Recorded in development notification outbox (SMS provider not configured)'
-          : undefined,
-      errorMessage:
-        env.NOTIFICATION_MODE === 'development'
-          ? undefined
-          : 'SMS provider credentials not configured',
-      deduplicationKey,
-    });
+  if (!externalEnabled && !endpoint) {
+    return;
+  }
+  if (!smsProvider || !smsApiKey || !endpoint) {
     return;
   }
 
   try {
     const resp = await axios.post(
       endpoint,
-      { to: toPhone, message: bodyText, provider: env.SMS_PROVIDER },
-      { headers: { Authorization: `Bearer ${env.SMS_API_KEY}` }, timeout: 5000 }
+      { to: toPhone, message: bodyText, provider: smsProvider },
+      { headers: { Authorization: `Bearer ${smsApiKey}` }, timeout: 5000 }
     );
     await NotificationDelivery.create({
       institutionId,
@@ -260,26 +231,14 @@ export async function dispatchWhatsAppNotification(params: {
     return;
   }
 
+  const externalEnabled = process.env.EXTERNAL_NOTIFICATIONS_ENABLED === 'true';
+  const waProvider = process.env.WHATSAPP_PROVIDER || env.WHATSAPP_PROVIDER;
+  const waToken = process.env.WHATSAPP_ACCESS_TOKEN || env.WHATSAPP_ACCESS_TOKEN;
   const endpoint = process.env.WHATSAPP_ENDPOINT_URL;
-  if (!env.WHATSAPP_PROVIDER || !env.WHATSAPP_ACCESS_TOKEN || !endpoint) {
-    await NotificationDelivery.create({
-      institutionId,
-      notificationId,
-      recipientUserId,
-      recipientAddress: toPhone,
-      channel: 'whatsapp',
-      body: bodyText,
-      status: env.NOTIFICATION_MODE === 'development' ? 'OUTBOX_DEV' : 'FAILED',
-      providerResponse:
-        env.NOTIFICATION_MODE === 'development'
-          ? 'Recorded in development notification outbox (WhatsApp provider not configured)'
-          : undefined,
-      errorMessage:
-        env.NOTIFICATION_MODE === 'development'
-          ? undefined
-          : 'WhatsApp provider credentials not configured',
-      deduplicationKey,
-    });
+  if (!externalEnabled && !endpoint) {
+    return;
+  }
+  if (!waProvider || !waToken || !endpoint) {
     return;
   }
 
@@ -298,7 +257,7 @@ export async function dispatchWhatsAppNotification(params: {
             : [],
         },
       },
-      { headers: { Authorization: `Bearer ${env.WHATSAPP_ACCESS_TOKEN}` }, timeout: 5000 }
+      { headers: { Authorization: `Bearer ${waToken}` }, timeout: 5000 }
     );
     await NotificationDelivery.create({
       institutionId,

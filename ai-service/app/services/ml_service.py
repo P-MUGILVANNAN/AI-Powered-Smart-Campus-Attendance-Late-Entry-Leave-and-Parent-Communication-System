@@ -354,6 +354,16 @@ class MLService:
         intent = str(classes[best_idx])
         confidence = round(float(probs[best_idx]), 3)
 
+        if confidence < 0.14:
+            return {
+                "intent": "UNKNOWN_FALLBACK",
+                "confidence": confidence,
+                "answer": (
+                    "I am not sure I understood that question. You can ask about your current attendance, "
+                    "recovery periods needed, missable classes, lowest subject, late arrivals, leave status, or today's timetable."
+                ),
+            }
+
         ctx = payload.context or {}
         summary = ctx.get("studentSummary", {})
         overall = summary.get("overall", {})

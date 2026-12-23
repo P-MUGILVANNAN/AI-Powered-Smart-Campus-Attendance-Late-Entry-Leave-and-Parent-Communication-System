@@ -108,14 +108,14 @@ export function StudentsPage() {
             <h1 className="text-2xl font-bold text-[#0F172A] dark:text-white">Students</h1>
             <p className="text-sm text-[#64748B]">Manage student profiles, enrolments, QR IDs, and academic records.</p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             <select
               value={deptFilter}
               onChange={(e) => {
                 setDeptFilter(e.target.value);
                 setPage(1);
               }}
-              className="px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-900"
+              className="w-full sm:w-auto max-w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-900"
             >
               <option value="">All Departments</option>
               {(depts || []).map((d: any) => (

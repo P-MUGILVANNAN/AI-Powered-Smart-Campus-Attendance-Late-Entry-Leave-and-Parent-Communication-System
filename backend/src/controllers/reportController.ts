@@ -76,13 +76,11 @@ async function generateReportRows(
 
   switch (reportType) {
     case 'daily_late_entry':
-    case 'monthly_late_entry':
-    case 'repeated_late_arrival': {
+    case 'monthly_late_entry': {
       const items = await LateEntry.find({ ...filter, ...dateFilter })
         .populate('studentId', 'fullName registerNumber')
         .populate('departmentId', 'name code')
         .sort({ date: -1 })
-        .limit(500)
         .lean();
       return {
         title: `Late Entry Report (${reportType.replace(/_/g, ' ').toUpperCase()})`,
@@ -95,6 +93,36 @@ async function generateReportRows(
           'Late (Mins)': i.lateDurationMinutes,
           Reason: i.reason,
           Escalation: i.escalationLevel,
+        })),
+      };
+    }
+
+    case 'repeated_late_arrival': {
+      const threshold = 3;
+      const agg = await LateEntry.aggregate([
+        { $match: aggFilter },
+        {
+          $group: {
+            _id: '$studentId',
+            lateCount: { $sum: 1 },
+            avgDelay: { $avg: '$lateDurationMinutes' },
+            maxDelay: { $max: '$lateDurationMinutes' },
+          },
+        },
+        { $match: { lateCount: { $gte: threshold } } },
+        { $lookup: { from: 'students', localField: '_id', foreignField: '_id', as: 'student' } },
+        { $unwind: '$student' },
+        { $sort: { lateCount: -1 } },
+      ]);
+      return {
+        title: `Repeated Late Arrival Report (>= ${threshold} Late Entries)`,
+        columns: ['Register No', 'Student', 'Late Count', 'Avg Delay (Mins)', 'Max Delay (Mins)'],
+        rows: agg.map((r) => ({
+          'Register No': r.student.registerNumber,
+          Student: r.student.fullName,
+          'Late Count': r.lateCount,
+          'Avg Delay (Mins)': Number(r.avgDelay.toFixed(1)),
+          'Max Delay (Mins)': r.maxDelay,
         })),
       };
     }
@@ -112,7 +140,6 @@ async function generateReportRows(
         .populate('studentId', 'fullName registerNumber')
         .populate('departmentId', 'code')
         .sort({ createdAt: -1 })
-        .limit(500)
         .lean();
       return {
         title: `Leave Report (${reportType.replace(/_/g, ' ').toUpperCase()})`,
@@ -132,7 +159,6 @@ async function generateReportRows(
       const items = await GatePass.find(filter)
         .populate('studentId', 'fullName registerNumber')
         .sort({ createdAt: -1 })
-        .limit(500)
         .lean();
       return {
         title: 'Digital Gate Pass Report',
@@ -152,7 +178,6 @@ async function generateReportRows(
       const items = await EarlyExit.find(filter)
         .populate('studentId', 'fullName registerNumber')
         .sort({ exitTime: -1 })
-        .limit(500)
         .lean();
       return {
         title: 'Early Exit Report',
@@ -172,7 +197,6 @@ async function generateReportRows(
         .populate('studentId', 'fullName registerNumber')
         .populate('departmentId', 'code')
         .sort({ shortageProbability: -1 })
-        .limit(500)
         .lean();
       return {
         title: 'AI Student Attendance Risk Report',
@@ -192,7 +216,6 @@ async function generateReportRows(
       const items = await AttendancePrediction.find(filter)
         .populate('studentId', 'fullName registerNumber')
         .sort({ predictedEndOfSemester: 1 })
-        .limit(500)
         .lean();
       return {
         title: 'AI Future Attendance Prediction Report',
@@ -214,7 +237,6 @@ async function generateReportRows(
         .populate('studentId', 'fullName registerNumber')
         .populate('departmentId', 'code')
         .sort({ createdAt: -1 })
-        .limit(500)
         .lean();
       return {
         title: 'Student Counselling & Follow-up Report',
@@ -235,7 +257,6 @@ async function generateReportRows(
         .populate('subjectId', 'name code')
         .populate('sectionId', 'name')
         .sort({ date: -1 })
-        .limit(500)
         .lean();
       return {
         title: 'Faculty Attendance Submission Report',
@@ -256,7 +277,6 @@ async function generateReportRows(
     case 'parent_notification': {
       const items = await NotificationDelivery.find(filter)
         .sort({ createdAt: -1 })
-        .limit(500)
         .lean();
       return {
         title: 'Parent Notification Delivery Report',
@@ -275,7 +295,6 @@ async function generateReportRows(
       const items = await AuditLog.find(filter)
         .populate('actorId', 'fullName email role')
         .sort({ createdAt: -1 })
-        .limit(500)
         .lean();
       return {
         title: 'User Activity & Audit Report',
@@ -294,7 +313,11 @@ async function generateReportRows(
     case 'weekly_attendance':
     case 'monthly_attendance': {
       const groupByFormat =
-        reportType === 'monthly_attendance' ? { $substr: ['$dateString', 0, 7] } : '$dateString';
+        reportType === 'monthly_attendance'
+          ? { $substr: ['$dateString', 0, 7] }
+          : reportType === 'weekly_attendance'
+          ? { $dateToString: { format: '%G-W%V', date: '$date' } }
+          : '$dateString';
       const agg = await AttendanceRecord.aggregate([
         { $match: aggFilter },
         {
@@ -307,7 +330,6 @@ async function generateReportRows(
           },
         },
         { $sort: { _id: -1 } },
-        { $limit: 500 },
       ]);
       return {
         title: `${reportType.replace(/_/g, ' ').toUpperCase()} Report`,
@@ -425,7 +447,6 @@ async function generateReportRows(
         { $lookup: { from: 'students', localField: '_id', foreignField: '_id', as: 'student' } },
         { $unwind: '$student' },
         { $sort: { absentCount: -1 } },
-        { $limit: 500 },
       ]);
       return {
         title: 'Consecutive / High Absence Report (3+ Absences)',
@@ -443,7 +464,6 @@ async function generateReportRows(
       const items = await LateEntry.find({ ...filter, parentAcknowledged: true })
         .populate('studentId', 'fullName registerNumber')
         .sort({ parentAcknowledgedAt: -1 })
-        .limit(500)
         .lean();
       return {
         title: 'Parent Acknowledgement Report',
@@ -460,7 +480,36 @@ async function generateReportRows(
       };
     }
 
-    case 'semester_attendance':
+    case 'semester_attendance': {
+      const agg = await AttendanceRecord.aggregate([
+        { $match: aggFilter },
+        {
+          $group: {
+            _id: '$semesterId',
+            conducted: { $sum: 1 },
+            attended: {
+              $sum: {
+                $cond: [{ $in: ['$status', ['PRESENT', 'LATE', 'ON_DUTY', 'MEDICAL_LEAVE']] }, 1, 0],
+              },
+            },
+          },
+        },
+        { $lookup: { from: 'semesters', localField: '_id', foreignField: '_id', as: 'sem' } },
+        { $unwind: '$sem' },
+        { $sort: { 'sem.number': 1 } },
+      ]);
+      return {
+        title: 'Semester-wise Attendance Report',
+        columns: ['Semester', 'Conducted', 'Attended', 'Percentage %'],
+        rows: agg.map((r) => ({
+          Semester: r.sem.name,
+          Conducted: r.conducted,
+          Attended: r.attended,
+          'Percentage %': r.conducted > 0 ? Number(((r.attended / r.conducted) * 100).toFixed(2)) : 0,
+        })),
+      };
+    }
+
     case 'attendance_shortage':
     case 'student_attendance':
     default: {
@@ -505,7 +554,7 @@ async function generateReportRows(
           ? [{ $match: { percentage: { $lt: 75 } } }]
           : []),
         { $sort: { percentage: 1 } },
-        { $limit: 500 },
+        { $limit: 1000 },
       ]);
 
       return {
@@ -586,7 +635,7 @@ export const exportReport = asyncHandler(async (req: Request, res: Response) => 
     doc.fontSize(9).fillColor('#0F172A').text(columns.join('  |  '), { underline: true });
     doc.moveDown(0.5);
 
-    for (const row of rows.slice(0, 150)) {
+    for (const row of rows) {
       const line = columns.map((c) => String(row[c] ?? '')).join('  |  ');
       doc.fontSize(8).fillColor('#334155').text(line);
       doc.moveDown(0.25);

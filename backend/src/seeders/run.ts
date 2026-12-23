@@ -3,12 +3,14 @@ import { connectDatabase, disconnectDatabase } from '../config/database';
 import { env } from '../config/env';
 import { logger } from '../config/logger';
 import { seedDatabase } from './seedCore';
+import { seedAiPredictions } from './seedAi';
 
 async function main() {
   const args = process.argv.slice(2);
   const dryRun = args.includes('--dry-run');
   const demoOnly = args.includes('--demo');
   const reset = args.includes('--reset');
+  const runAi = args.includes('--ai');
 
   if (reset && env.NODE_ENV === 'production') {
     logger.error('Refusing to reset database in production environment!');
@@ -22,8 +24,15 @@ async function main() {
     await mongoose.connection.dropDatabase();
   }
 
-  const summary = await seedDatabase({ dryRun, demoOnly });
-  logger.info(dryRun ? 'Dry-run seed plan:' : 'Database seeding complete:', summary);
+  if (!runAi || args.includes('--with-core')) {
+    const summary = await seedDatabase({ dryRun, demoOnly });
+    logger.info(dryRun ? 'Dry-run seed plan:' : 'Database seeding complete:', summary);
+  }
+
+  if (runAi && !dryRun) {
+    const aiSummary = await seedAiPredictions();
+    logger.info('AI prediction seeding complete:', aiSummary);
+  }
 
   await disconnectDatabase();
   process.exit(0);

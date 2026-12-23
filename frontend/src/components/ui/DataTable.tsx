@@ -50,7 +50,7 @@ export function DataTable<T extends { _id?: string; id?: string }>({
       {(onSearchChange || onExport) && (
         <div className="p-4 border-b border-[#E2E8F0] dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
           {onSearchChange && (
-            <div className="relative flex-1 min-w-[220px] max-w-sm">
+            <div className="relative flex-1 min-w-0 w-full sm:min-w-[220px] max-w-sm">
               <Search className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"

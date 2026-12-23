@@ -1,31 +1,31 @@
 # Report Verification Matrix (All 25 Reports) — CampusSync AI
 
-Verified against the 600-student seeded database via `backend/src/scripts/verifyPersistentAndSeeder.ts` for JSON API, CSV, Excel (`.xlsx`), and PDF exports.
+Verified against the 600-student seeded database (`62,400` attendance records, `600` live AI predictions) via `backend/src/scripts/verifyPersistentAndSeeder.ts`. Every CSV, Excel (`ExcelJS` `.xlsx` zip load), and PDF (`%PDF-` header) export was parsed and validated.
 
-| # | Report Type | Rows | CSV Bytes | PDF Bytes | Excel Status | Status |
+| # | Report Type | Rows | CSV Bytes | XLSX Bytes | PDF Bytes | Status |
 | :---: | :--- | :---: | :---: | :---: | :---: | :---: |
-| 01 | `daily_attendance` | 60 | 2,351 | 4,010 | 200 OK | PASS |
-| 02 | `weekly_attendance` | 60 | 2,351 | 4,014 | 200 OK | PASS |
-| 03 | `monthly_attendance` | 7 | 329 | 2,351 | 200 OK | PASS |
-| 04 | `semester_attendance` | 30 | 1,433 | 2,692 | 200 OK | PASS |
-| 05 | `subject_attendance` | 2 | 182 | 2,282 | 200 OK | PASS |
-| 06 | `student_attendance` | 30 | 1,433 | 2,688 | 200 OK | PASS |
-| 07 | `department_attendance` | 1 | 136 | 2,244 | 200 OK | PASS |
-| 08 | `section_attendance` | 1 | 73 | 2,208 | 200 OK | PASS |
-| 09 | `attendance_shortage` | 14 | 702 | 2,442 | 200 OK | PASS |
-| 10 | `consecutive_absence` | 30 | 1,516 | 2,728 | 200 OK | PASS |
-| 11 | `daily_late_entry` | 1 | 155 | 2,300 | 200 OK | PASS |
-| 12 | `monthly_late_entry` | 1 | 155 | 2,298 | 200 OK | PASS |
-| 13 | `repeated_late_arrival` | 1 | 155 | 2,299 | 200 OK | PASS |
-| 14 | `leave_application` | 1 | 138 | 2,283 | 200 OK | PASS |
-| 15 | `approved_leave` | 0 | 65 | 2,195 | 200 OK | PASS |
-| 16 | `rejected_leave` | 0 | 65 | 2,193 | 200 OK | PASS |
-| 17 | `gate_pass` | 0 | 68 | 2,180 | 200 OK | PASS |
-| 18 | `early_exit` | 0 | 57 | 2,172 | 200 OK | PASS |
-| 19 | `faculty_submission` | 60 | 4,693 | 4,077 | 200 OK | PASS |
-| 20 | `parent_notification` | 0 | 50 | 2,179 | 200 OK | PASS |
-| 21 | `parent_acknowledgement` | 0 | 62 | 2,183 | 200 OK | PASS |
-| 22 | `ai_student_risk` | 1 | 143 | 2,266 | 200 OK | PASS |
-| 23 | `attendance_prediction` | 0 | 76 | 2,198 | 200 OK | PASS |
-| 24 | `counselling_followup` | 1 | 132 | 2,290 | 200 OK | PASS |
-| 25 | `user_activity` | 0 | 48 | 2,166 | 200 OK | PASS |
+| 01 | `daily_attendance` | 104 | 4,211 | 9,561 | 4,595 | PASS |
+| 02 | `weekly_attendance` | 26 | 1,132 | 7,399 | 2,721 | PASS |
+| 03 | `monthly_attendance` | 7 | 362 | 6,775 | 2,382 | PASS |
+| 04 | `semester_attendance` | 1 | 85 | 6,512 | 2,213 | PASS |
+| 05 | `subject_attendance` | 24 | 1,491 | 7,239 | 2,626 | PASS |
+| 06 | `student_attendance` | 600 | 30,128 | 23,281 | 21,094 | PASS |
+| 07 | `department_attendance` | 6 | 461 | 6,762 | 2,409 | PASS |
+| 08 | `section_attendance` | 12 | 359 | 6,691 | 2,285 | PASS |
+| 09 | `attendance_shortage` | 252 | 12,723 | 13,762 | 9,370 | PASS |
+| 10 | `consecutive_absence` | 600 | 29,457 | 22,297 | 21,731 | PASS |
+| 11 | `daily_late_entry` | 320 | 25,950 | 17,375 | 13,256 | PASS |
+| 12 | `monthly_late_entry` | 320 | 25,950 | 17,375 | 13,255 | PASS |
+| 13 | `repeated_late_arrival` | 80 | 3,745 | 9,074 | 4,894 | PASS |
+| 14 | `leave_application` | 220 | 15,145 | 14,158 | 10,264 | PASS |
+| 15 | `approved_leave` | 24 | 1,673 | 7,439 | 2,713 | PASS |
+| 16 | `rejected_leave` | 24 | 1,637 | 7,431 | 2,702 | PASS |
+| 17 | `gate_pass` | 120 | 9,366 | 11,159 | 6,201 | PASS |
+| 18 | `early_exit` | 94 | 6,861 | 9,729 | 5,203 | PASS |
+| 19 | `faculty_submission` | 1,248 | 96,585 | 42,071 | 38,430 | PASS |
+| 20 | `parent_notification` | 550 | 45,483 | 20,130 | 17,220 | PASS |
+| 21 | `parent_acknowledgement` | 160 | 11,741 | 10,814 | 7,271 | PASS |
+| 22 | `ai_student_risk` | 600 | 38,739 | 25,725 | 21,849 | PASS |
+| 23 | `attendance_prediction` | 600 | 44,175 | 27,553 | 21,732 | PASS |
+| 24 | `counselling_followup` | 110 | 7,694 | 9,881 | 5,520 | PASS |
+| 25 | `user_activity` | 2 | 300 | 6,622 | 2,318 | PASS |

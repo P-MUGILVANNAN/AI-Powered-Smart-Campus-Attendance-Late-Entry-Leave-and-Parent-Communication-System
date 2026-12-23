@@ -12,7 +12,7 @@ Source: `ai-service/saved_models/evaluation_report.json` (`model_version: 1.0.0`
 - **Split:** `960` train students / `240` unseen test students (`480` test rows).
 - **Metrics:** Accuracy `0.9104`, Precision `0.8210`, Recall `0.9048`, F1 `0.8608`, ROC-AUC `0.9648`.
 
-## 3. Intent Classifier Audit
+## 3. Intent Classifier Audit (English + Tanglish)
 - **Algorithm:** `TF-IDF + LogisticRegression`
-- **Distinct Intent Classes:** `18` (`ATTENDANCE_PREDICTION`, `CAN_MISS_CLASSES`, `CHILD_ATTENDANCE`, `CHILD_GATE_ENTRY`, `CHILD_LATE_TODAY`, `CHILD_LEAVE_STATUS`, `CURRENT_ATTENDANCE`, `DEPARTMENT_COMPARISON`, `LATE_COUNT`, `LEAVE_STATUS`, `LOWEST_SUBJECT`, `LOW_ATTENDANCE_STUDENTS`, `PENDING_LEAVES`, `PENDING_SESSIONS`, `RECOVERY_CLASSES`, `REPEATED_LATE_ARRIVALS`, `TODAY_ABSENTEES`, `TODAY_TIMETABLE`)
-- **Total Training Examples:** `34`
+- **Distinct Intent Classes:** `18`
+- **Total Training Examples:** `53` (covering natural English and Tanglish questions, plus confidence-threshold `UNKNOWN_FALLBACK` for unrecognized queries).
