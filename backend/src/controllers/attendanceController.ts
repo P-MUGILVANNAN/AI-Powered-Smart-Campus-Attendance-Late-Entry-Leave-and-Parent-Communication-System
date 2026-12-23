@@ -1,0 +1,575 @@
+import { Request, Response } from 'express';
+import crypto from 'crypto';
+import QRCode from 'qrcode';
+import { asyncHandler } from '../utils/asyncHandler';
+import { buildPagination, parsePaginationQuery, sendSuccess } from '../utils/ApiResponse';
+import { ApiError } from '../utils/ApiError';
+import { resolveInstitutionFilter } from '../middleware/auth';
+import {
+  AttendanceCorrection,
+  AttendancePolicy,
+  AttendanceRecord,
+  AttendanceSession,
+  AttendanceStatusType,
+  AuditLog,
+  Faculty,
+  FacultyAssignment,
+  Holiday,
+  Notification,
+  ParentStudentLink,
+  QRSession,
+  Student,
+} from '../models';
+import { getStudentAttendanceSummary } from '../services/attendanceCalculationService';
+import { emitToInstitution, emitToUser } from '../sockets/socketManager';
+
+function formatDateString(date: Date): string {
+  return date.toISOString().split('T')[0];
+}
+
+export const listSessions = asyncHandler(async (req: Request, res: Response) => {
+  const { page, limit, skip, sortBy, sortOrder } = parsePaginationQuery(req.query);
+  const filter: Record<string, unknown> = resolveInstitutionFilter(req);
+
+  if (req.query.departmentId) filter.departmentId = req.query.departmentId;
+  if (req.query.sectionId) filter.sectionId = req.query.sectionId;
+  if (req.query.subjectId) filter.subjectId = req.query.subjectId;
+  if (req.query.status) filter.status = req.query.status;
+  if (req.query.dateString) filter.dateString = req.query.dateString;
+
+  if (req.user?.role === 'FACULTY') {
+    const fac = await Faculty.findOne({ userId: req.user.userId });
+    if (fac) filter.facultyId = fac._id;
+  }
+
+  const [sessions, total] = await Promise.all([
+    AttendanceSession.find(filter)
+      .populate('departmentId', 'name code')
+      .populate('sectionId', 'name')
+      .populate('subjectId', 'name code')
+      .populate('facultyId', 'fullName employeeId')
+      .sort({ [sortBy]: sortOrder })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+    AttendanceSession.countDocuments(filter),
+  ]);
+
+  return sendSuccess(
+    res,
+    sessions,
+    'Attendance sessions retrieved',
+    200,
+    buildPagination(page, limit, total)
+  );
+});
+
+export const createOrStartSession = asyncHandler(async (req: Request, res: Response) => {
+  const institutionId = req.user?.institutionId || req.body.institutionId;
+  const {
+    departmentId,
+    academicYearId,
+    semesterId,
+    sectionId,
+    subjectId,
+    timetableId,
+    date,
+    periodNumber,
+    method,
+    isSpecialSession,
+    topicCovered,
+  } = req.body;
+
+  const faculty = await Faculty.findOne({ userId: req.user?.userId });
+  const facultyId = faculty?._id || req.body.facultyId;
+  if (!facultyId) throw ApiError.badRequest('Faculty profile is required to start session');
+
+  // Verify faculty assignment unless admin/HOD
+  if (req.user?.role === 'FACULTY') {
+    const assigned = await FacultyAssignment.findOne({
+      facultyId,
+      sectionId,
+      subjectId,
+      status: 'active',
+    });
+    if (!assigned) {
+      throw ApiError.forbidden('You are not assigned to this class and subject');
+    }
+  }
+
+  const sessionDate = date ? new Date(date) : new Date();
+  const dateString = formatDateString(sessionDate);
+
+  // Check if date is a holiday
+  const holiday = await Holiday.findOne({
+    institutionId,
+    date: {
+      $gte: new Date(`${dateString}T00:00:00.000Z`),
+      $lte: new Date(`${dateString}T23:59:59.999Z`),
+    },
+    affectsAttendance: true,
+  });
+  if (holiday) {
+    throw ApiError.badRequest(`Cannot start attendance on holiday: ${holiday.name}`);
+  }
+
+  const eligibleStudents = await Student.find({
+    institutionId,
+    sectionId,
+    accountStatus: 'active',
+  })
+    .select('_id fullName registerNumber rollNumber')
+    .sort({ rollNumber: 1 })
+    .lean();
+
+  const session = await AttendanceSession.create({
+    institutionId,
+    departmentId,
+    academicYearId,
+    semesterId,
+    sectionId,
+    subjectId,
+    facultyId,
+    timetableId,
+    date: sessionDate,
+    dateString,
+    periodNumber,
+    method: method || 'MANUAL',
+    status: method === 'QR' ? 'ACTIVE' : 'DRAFT',
+    isSpecialSession: Boolean(isSpecialSession),
+    topicCovered,
+    totalEligible: eligibleStudents.length,
+  });
+
+  let qrData: { token: string; qrDataUrl: string; expiresAt: Date } | null = null;
+
+  if (method === 'QR') {
+    const policy = await AttendancePolicy.findOne({ institutionId }).lean();
+    const expirySeconds = policy?.qrExpirySeconds ?? 60;
+    const rotationSeconds = policy?.qrRotationSeconds ?? 20;
+    const token = crypto.randomBytes(24).toString('hex');
+    const expiresAt = new Date(Date.now() + expirySeconds * 1000);
+
+    await QRSession.create({
+      institutionId,
+      attendanceSessionId: session._id,
+      facultyId,
+      currentToken: token,
+      rotationIntervalSeconds: rotationSeconds,
+      expiresAt,
+      isActive: true,
+    });
+
+    const qrDataUrl = await QRCode.toDataURL(
+      JSON.stringify({ sessionId: session._id.toString(), token })
+    );
+    qrData = { token, qrDataUrl, expiresAt };
+  }
+
+  return sendSuccess(
+    res,
+    { session, eligibleStudents, qrData },
+    'Attendance session started',
+    201
+  );
+});
+
+export const getSessionDetails = asyncHandler(async (req: Request, res: Response) => {
+  const session = await AttendanceSession.findOne({
+    _id: req.params.id,
+    ...resolveInstitutionFilter(req),
+  })
+    .populate('departmentId', 'name code')
+    .populate('sectionId', 'name')
+    .populate('subjectId', 'name code')
+    .populate('facultyId', 'fullName employeeId')
+    .lean();
+
+  if (!session) throw ApiError.notFound('Attendance session not found');
+
+  const [students, records, qrSession] = await Promise.all([
+    Student.find({
+      institutionId: session.institutionId,
+      sectionId: session.sectionId,
+      accountStatus: 'active',
+    })
+      .select('_id fullName registerNumber rollNumber')
+      .sort({ rollNumber: 1 })
+      .lean(),
+    AttendanceRecord.find({ sessionId: session._id }).lean(),
+    QRSession.findOne({ attendanceSessionId: session._id }).lean(),
+  ]);
+
+  return sendSuccess(res, { session, students, records, qrSession }, 'Session details retrieved');
+});
+
+export const submitManualAttendance = asyncHandler(async (req: Request, res: Response) => {
+  const { entries, finalize } = req.body as {
+    entries: { studentId: string; status: AttendanceStatusType; remarks?: string }[];
+    finalize?: boolean;
+  };
+
+  const session = await AttendanceSession.findOne({
+    _id: req.params.id,
+    ...resolveInstitutionFilter(req),
+  });
+  if (!session) throw ApiError.notFound('Attendance session not found');
+  if (session.status === 'FINALIZED') {
+    throw ApiError.badRequest('Session is already finalized. Use attendance correction instead.');
+  }
+
+  let presentCount = 0;
+  let absentCount = 0;
+  let lateCount = 0;
+  let leaveCount = 0;
+
+  for (const entry of entries) {
+    await AttendanceRecord.findOneAndUpdate(
+      { sessionId: session._id, studentId: entry.studentId },
+      {
+        $set: {
+          institutionId: session.institutionId,
+          departmentId: session.departmentId,
+          semesterId: session.semesterId,
+          sectionId: session.sectionId,
+          subjectId: session.subjectId,
+          facultyId: session.facultyId,
+          date: session.date,
+          dateString: session.dateString,
+          periodNumber: session.periodNumber,
+          status: entry.status,
+          markedByMethod: session.method,
+          markedAt: new Date(),
+          remarks: entry.remarks,
+        },
+      },
+      { upsert: true, new: true }
+    );
+
+    if (entry.status === 'PRESENT') presentCount++;
+    else if (entry.status === 'ABSENT') absentCount++;
+    else if (entry.status === 'LATE') lateCount++;
+    else leaveCount++;
+  }
+
+  session.presentCount = presentCount;
+  session.absentCount = absentCount;
+  session.lateCount = lateCount;
+  session.leaveCount = leaveCount;
+  session.submittedAt = new Date();
+  session.status = finalize ? 'FINALIZED' : 'SUBMITTED';
+  if (finalize) {
+    session.finalizedAt = new Date();
+    session.finalizedBy = req.user?.userId as unknown as typeof session.finalizedBy;
+  }
+  await session.save();
+
+  if (finalize) {
+    await notifyParentsOfAbsentees(session._id.toString());
+  }
+
+  emitToInstitution(session.institutionId.toString(), 'attendance:updated', {
+    sessionId: session._id,
+    status: session.status,
+  });
+
+  return sendSuccess(
+    res,
+    session,
+    finalize ? 'Attendance finalized successfully' : 'Attendance submitted successfully'
+  );
+});
+
+export const finalizeSession = asyncHandler(async (req: Request, res: Response) => {
+  const session = await AttendanceSession.findOne({
+    _id: req.params.id,
+    ...resolveInstitutionFilter(req),
+  });
+  if (!session) throw ApiError.notFound('Attendance session not found');
+  if (session.status === 'FINALIZED') {
+    return sendSuccess(res, session, 'Session already finalized');
+  }
+
+  const records = await AttendanceRecord.find({ sessionId: session._id }).lean();
+  session.presentCount = records.filter((r) => r.status === 'PRESENT').length;
+  session.absentCount = records.filter((r) => r.status === 'ABSENT').length;
+  session.lateCount = records.filter((r) => r.status === 'LATE').length;
+  session.leaveCount = records.filter((r) =>
+    ['APPROVED_LEAVE', 'MEDICAL_LEAVE', 'ON_DUTY', 'EXCUSED'].includes(r.status)
+  ).length;
+
+  session.status = 'FINALIZED';
+  session.finalizedAt = new Date();
+  session.finalizedBy = req.user?.userId as unknown as typeof session.finalizedBy;
+  await session.save();
+
+  await QRSession.updateOne({ attendanceSessionId: session._id }, { $set: { isActive: false } });
+  await notifyParentsOfAbsentees(session._id.toString());
+
+  return sendSuccess(res, session, 'Attendance session finalized');
+});
+
+async function notifyParentsOfAbsentees(sessionId: string): Promise<void> {
+  const session = await AttendanceSession.findById(sessionId)
+    .populate('subjectId', 'name code')
+    .lean();
+  if (!session) return;
+
+  const absentRecords = await AttendanceRecord.find({
+    sessionId,
+    status: 'ABSENT',
+  })
+    .populate('studentId', 'fullName registerNumber')
+    .lean();
+
+  const subjectName = (session.subjectId as { name?: string })?.name || 'Class';
+
+  for (const rec of absentRecords) {
+    const stu = rec.studentId as unknown as {
+      _id: string;
+      fullName: string;
+      registerNumber: string;
+    };
+    const links = await ParentStudentLink.find({
+      studentId: stu._id,
+      receiveAlerts: true,
+    })
+      .populate('parentId', 'userId')
+      .lean();
+
+    for (const link of links) {
+      const parentUserId = (link.parentId as { userId?: { toString(): string } })?.userId;
+      if (!parentUserId) continue;
+
+      const notif = await Notification.create({
+        institutionId: session.institutionId,
+        recipientUserId: parentUserId,
+        studentId: stu._id,
+        category: 'ABSENCE',
+        title: `Absence Alert: ${stu.fullName}`,
+        message: `Your child ${stu.fullName} (${stu.registerNumber}) was marked absent for ${subjectName} (Period ${session.periodNumber}) on ${session.dateString}.`,
+        priority: 'HIGH',
+        actionUrl: '/parent/attendance',
+      });
+
+      emitToUser(parentUserId.toString(), 'notification:new', notif);
+    }
+  }
+}
+
+export const rotateQrToken = asyncHandler(async (req: Request, res: Response) => {
+  const qrSession = await QRSession.findOne({
+    attendanceSessionId: req.params.sessionId,
+    isActive: true,
+  });
+  if (!qrSession) throw ApiError.notFound('Active QR session not found');
+
+  const policy = await AttendancePolicy.findOne({ institutionId: qrSession.institutionId }).lean();
+  const expirySeconds = policy?.qrExpirySeconds ?? 60;
+
+  qrSession.previousToken = qrSession.currentToken;
+  qrSession.currentToken = crypto.randomBytes(24).toString('hex');
+  qrSession.expiresAt = new Date(Date.now() + expirySeconds * 1000);
+  await qrSession.save();
+
+  const qrDataUrl = await QRCode.toDataURL(
+    JSON.stringify({
+      sessionId: qrSession.attendanceSessionId.toString(),
+      token: qrSession.currentToken,
+    })
+  );
+
+  return sendSuccess(
+    res,
+    {
+      token: qrSession.currentToken,
+      qrDataUrl,
+      expiresAt: qrSession.expiresAt,
+    },
+    'QR token rotated'
+  );
+});
+
+export const scanQrAttendance = asyncHandler(async (req: Request, res: Response) => {
+  const { sessionId, token } = req.body;
+  if (!sessionId || !token) throw ApiError.badRequest('sessionId and token are required');
+
+  const student = await Student.findOne({ userId: req.user?.userId });
+  if (!student) throw ApiError.forbidden('Only enrolled students can scan attendance QR');
+
+  const session = await AttendanceSession.findById(sessionId);
+  if (!session || session.status !== 'ACTIVE') {
+    throw ApiError.badRequest('Attendance session is not active');
+  }
+
+  if (student.sectionId.toString() !== session.sectionId.toString()) {
+    throw ApiError.forbidden('You are not enrolled in this class section');
+  }
+
+  const qrSession = await QRSession.findOne({ attendanceSessionId: session._id });
+  if (!qrSession || !qrSession.isActive) {
+    throw ApiError.badRequest('QR session has ended');
+  }
+
+  if (qrSession.expiresAt < new Date()) {
+    qrSession.invalidScanAttempts++;
+    await qrSession.save();
+    throw ApiError.badRequest('QR code has expired');
+  }
+
+  if (qrSession.currentToken !== token && qrSession.previousToken !== token) {
+    qrSession.invalidScanAttempts++;
+    await qrSession.save();
+    throw ApiError.badRequest('Invalid QR token');
+  }
+
+  const existing = await AttendanceRecord.findOne({
+    sessionId: session._id,
+    studentId: student._id,
+  });
+  if (existing) {
+    throw ApiError.conflict('Attendance already recorded for this session');
+  }
+
+  const record = await AttendanceRecord.create({
+    institutionId: session.institutionId,
+    sessionId: session._id,
+    studentId: student._id,
+    departmentId: session.departmentId,
+    semesterId: session.semesterId,
+    sectionId: session.sectionId,
+    subjectId: session.subjectId,
+    facultyId: session.facultyId,
+    date: session.date,
+    dateString: session.dateString,
+    periodNumber: session.periodNumber,
+    status: 'PRESENT',
+    markedByMethod: 'QR',
+    markedAt: new Date(),
+  });
+
+  qrSession.scanAttempts++;
+  await qrSession.save();
+
+  session.presentCount = await AttendanceRecord.countDocuments({
+    sessionId: session._id,
+    status: 'PRESENT',
+  });
+  await session.save();
+
+  emitToInstitution(session.institutionId.toString(), 'qr:attendance-marked', {
+    sessionId: session._id,
+    studentId: student._id,
+    studentName: student.fullName,
+    registerNumber: student.registerNumber,
+    presentCount: session.presentCount,
+  });
+
+  return sendSuccess(res, record, 'Attendance marked successfully via QR', 201);
+});
+
+export const getStudentSummaryEndpoint = asyncHandler(async (req: Request, res: Response) => {
+  const studentId = req.params.studentId;
+  const student = await Student.findById(studentId);
+  if (!student) throw ApiError.notFound('Student not found');
+
+  if (req.user?.role === 'STUDENT' && student.userId.toString() !== req.user.userId) {
+    throw ApiError.forbidden('Access denied');
+  }
+
+  const summary = await getStudentAttendanceSummary(
+    student.institutionId,
+    student._id,
+    (req.query.semesterId as string) || student.semesterId
+  );
+
+  return sendSuccess(res, summary, 'Attendance summary retrieved');
+});
+
+export const requestCorrection = asyncHandler(async (req: Request, res: Response) => {
+  const { attendanceRecordId, requestedStatus, reason } = req.body;
+  const record = await AttendanceRecord.findById(attendanceRecordId);
+  if (!record) throw ApiError.notFound('Attendance record not found');
+
+  const correction = await AttendanceCorrection.create({
+    institutionId: record.institutionId,
+    attendanceRecordId: record._id,
+    sessionId: record.sessionId,
+    studentId: record.studentId,
+    requestedByUserId: req.user?.userId,
+    originalStatus: record.status,
+    requestedStatus,
+    reason,
+    status: 'PENDING',
+  });
+
+  return sendSuccess(res, correction, 'Attendance correction requested', 201);
+});
+
+export const listCorrections = asyncHandler(async (req: Request, res: Response) => {
+  const { page, limit, skip } = parsePaginationQuery(req.query);
+  const filter: Record<string, unknown> = resolveInstitutionFilter(req);
+  if (req.query.status) filter.status = req.query.status;
+
+  const [items, total] = await Promise.all([
+    AttendanceCorrection.find(filter)
+      .populate('studentId', 'fullName registerNumber')
+      .populate('requestedByUserId', 'fullName email')
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+    AttendanceCorrection.countDocuments(filter),
+  ]);
+
+  return sendSuccess(
+    res,
+    items,
+    'Correction requests retrieved',
+    200,
+    buildPagination(page, limit, total)
+  );
+});
+
+export const reviewCorrection = asyncHandler(async (req: Request, res: Response) => {
+  const { action, reviewRemarks } = req.body;
+  if (!['APPROVED', 'REJECTED'].includes(action)) {
+    throw ApiError.badRequest('Action must be APPROVED or REJECTED');
+  }
+
+  const correction = await AttendanceCorrection.findOne({
+    _id: req.params.id,
+    ...resolveInstitutionFilter(req),
+  });
+  if (!correction) throw ApiError.notFound('Correction request not found');
+  if (correction.status !== 'PENDING') {
+    throw ApiError.badRequest('Correction request has already been reviewed');
+  }
+
+  correction.status = action;
+  correction.reviewedByUserId = req.user?.userId as unknown as typeof correction.reviewedByUserId;
+  correction.reviewedAt = new Date();
+  correction.reviewRemarks = reviewRemarks;
+  await correction.save();
+
+  if (action === 'APPROVED') {
+    await AttendanceRecord.findByIdAndUpdate(correction.attendanceRecordId, {
+      $set: {
+        status: correction.requestedStatus,
+        markedByMethod: 'CORRECTION',
+      },
+    });
+  }
+
+  await AuditLog.create({
+    institutionId: correction.institutionId,
+    actorId: req.user?.userId,
+    actorRole: req.user?.role,
+    action: `ATTENDANCE_CORRECTION_${action}`,
+    resourceType: 'AttendanceCorrection',
+    resourceId: correction._id.toString(),
+    description: `Attendance correction ${action.toLowerCase()} (${correction.originalStatus} -> ${correction.requestedStatus})`,
+  });
+
+  return sendSuccess(res, correction, `Attendance correction ${action.toLowerCase()}`);
+});

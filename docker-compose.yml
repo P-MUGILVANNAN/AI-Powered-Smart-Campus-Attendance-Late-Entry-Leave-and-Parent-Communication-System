@@ -1,0 +1,72 @@
+version: "3.9"
+
+services:
+  mongodb:
+    image: mongo:7.0
+    container_name: campussync-mongodb
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  ai-service:
+    build:
+      context: ./ai-service
+      dockerfile: Dockerfile
+    container_name: campussync-ai
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      - PORT=8000
+      - MODEL_DIRECTORY=/app/saved_models
+      - DATASET_DIRECTORY=/app/datasets
+      - AI_SERVICE_SECRET=${AI_SERVICE_SECRET:-change_me_ai_service_secret}
+    volumes:
+      - ./ai-service/saved_models:/app/saved_models
+      - ./ai-service/datasets:/app/datasets
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: campussync-backend
+    restart: unless-stopped
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    ports:
+      - "5000:5000"
+    environment:
+      - NODE_ENV=production
+      - PORT=5000
+      - MONGODB_URI=mongodb://mongodb:27017/campus_sync_ai
+      - FRONTEND_URL=http://localhost:5173
+      - AI_SERVICE_URL=http://ai-service:8000
+      - JWT_ACCESS_SECRET=${JWT_ACCESS_SECRET:-change_me_access_secret_min_32_chars}
+      - JWT_REFRESH_SECRET=${JWT_REFRESH_SECRET:-change_me_refresh_secret_min_32_chars}
+      - AI_SERVICE_SECRET=${AI_SERVICE_SECRET:-change_me_ai_service_secret}
+      - DEFAULT_TIMEZONE=Asia/Kolkata
+      - NOTIFICATION_MODE=development
+    volumes:
+      - ./backend/uploads:/app/uploads
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: campussync-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "5173:80"
+
+volumes:
+  mongo_data:

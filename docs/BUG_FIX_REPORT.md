@@ -1,0 +1,10 @@
+# Bug Fix Report — CampusSync AI
+
+| ID | Component | Issue Identified | Fix Implemented | Verification |
+| :--- | :--- | :--- | :--- | :--- |
+| BUG-01 | `gatePassController.ts` | Non-atomic read-then-save on `verifyAndUseGatePass` could allow concurrent double-consumption | Replaced with atomic `GatePass.findOneAndUpdate({ _id, status: 'APPROVED', expiresAt: { $gt: now } }, ...)` and added `recordReturnEntry` (`POST /gate-passes/:id/return`) | Verified in `integration.test.ts` |
+| BUG-02 | `lateEntryController.ts` | No duplicate scan protection within short interval; only returned total minutes after start | Added 5-minute duplicate gate entry guard (`409 Conflict`) and returned `minutesBeyondGrace` alongside `lateDurationMinutes` | Verified at 08:55, 09:10, 09:11 IST in `integration.test.ts` |
+| BUG-03 | `reportController.ts` | Several report types fell through to default; duplicate `case 'parent_acknowledgement':` | Added distinct aggregations for `daily_attendance`, `weekly_attendance`, `monthly_attendance`, `subject_attendance`, `department_attendance`, `section_attendance`, `consecutive_absence`, and `parent_acknowledgement`; removed duplicate case clause | Verified in `integration.test.ts` and `tsc` |
+| BUG-04 | `notificationService.ts` | Missing SMS and WhatsApp provider adapters | Implemented `dispatchSmsNotification` and `dispatchWhatsAppNotification` with `OUTBOX_DEV` in development and `FAILED` logging in production | Verified via `tsc` compilation |
+| BUG-05 | `aiController.ts` & `train.py` | Assistant only had 10 intents and limited role context | Expanded `INTENT_TRAINING_SAMPLES` to 20+ intents and populated Student, Parent, Faculty, Advisor, HOD, and Admin contexts from MongoDB | Verified via Pytest (`5/5`) and live E2E assistant query |
+| BUG-06 | `seedCore.ts` | Historical attendance only covered 20 days and 1 subject | Expanded to 180-day (6-month) periodic sessions across multiple subjects plus counselling & AI risk records for demo student | Verified via `integration.test.ts` idempotency test |

@@ -1,0 +1,62 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Build outputs
+dist/
+build/
+**/dist/
+**/build/
+.vite/
+
+# Environment variables & secrets (keep .env.example)
+.env
+**/.env
+.env.local
+.env.*.local
+!.env.example
+!**/.env.example
+
+# Python & AI/ML artifacts
+.venv/
+venv/
+**/.venv/
+**/venv/
+__pycache__/
+**/__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+**/.pytest_cache/
+ai-service/saved_models/*.joblib
+ai-service/saved_models/evaluation_report.json
+ai-service/datasets/*.csv
+
+# Uploads & user-generated files
+backend/uploads/*
+!backend/uploads/.gitkeep
+
+# Logs & runtime files
+logs/
+*.log
+.dev-mongodb-data/
+**/.dev-mongodb-data/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Coverage & testing
+coverage/
+**/coverage/
+.nyc_output/
+playwright-report/
+test-results/
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo

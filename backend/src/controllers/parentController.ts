@@ -1,0 +1,116 @@
+import { Request, Response } from 'express';
+import bcrypt from 'bcryptjs';
+import { asyncHandler } from '../utils/asyncHandler';
+import { buildPagination, parsePaginationQuery, sendSuccess } from '../utils/ApiResponse';
+import { ApiError } from '../utils/ApiError';
+import { resolveInstitutionFilter } from '../middleware/auth';
+import { Parent, ParentStudentLink, Student, User } from '../models';
+import { env } from '../config/env';
+
+export const listParents = asyncHandler(async (req: Request, res: Response) => {
+  const { page, limit, skip, sortBy, sortOrder } = parsePaginationQuery(req.query);
+  const filter: Record<string, unknown> = resolveInstitutionFilter(req);
+
+  if (typeof req.query.search === 'string' && req.query.search.trim()) {
+    const regex = new RegExp(req.query.search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    filter.$or = [{ fullName: regex }, { email: regex }, { mobileNumber: regex }];
+  }
+
+  const [parents, total] = await Promise.all([
+    Parent.find(filter).sort({ [sortBy]: sortOrder }).skip(skip).limit(limit).lean(),
+    Parent.countDocuments(filter),
+  ]);
+
+  return sendSuccess(res, parents, 'Parents retrieved', 200, buildPagination(page, limit, total));
+});
+
+export const createParent = asyncHandler(async (req: Request, res: Response) => {
+  const institutionId =
+    req.user?.role === 'SUPER_ADMIN' ? req.body.institutionId : req.user?.institutionId;
+  if (!institutionId) throw ApiError.badRequest('institutionId is required');
+
+  const { fullName, email, mobileNumber, occupation, address, preferredChannel, password, studentId, relationship } =
+    req.body;
+
+  const existing = await User.findOne({ email: email.toLowerCase() });
+  if (existing) throw ApiError.conflict('User with this email already exists');
+
+  const passwordHash = await bcrypt.hash(password || env.DEMO_PASSWORD, 10);
+  const user = await User.create({
+    institutionId,
+    email: email.toLowerCase(),
+    passwordHash,
+    fullName,
+    phone: mobileNumber,
+    role: 'PARENT',
+    mustChangePassword: true,
+    status: 'active',
+  });
+
+  const parent = await Parent.create({
+    institutionId,
+    userId: user._id,
+    fullName,
+    email: email.toLowerCase(),
+    mobileNumber,
+    occupation,
+    address,
+    preferredChannel: preferredChannel || 'in_app',
+  });
+
+  if (studentId) {
+    await ParentStudentLink.create({
+      institutionId,
+      parentId: parent._id,
+      studentId,
+      relationship: relationship || 'Guardian',
+      isPrimary: true,
+    });
+  }
+
+  return sendSuccess(res, parent, 'Parent account created', 201);
+});
+
+export const linkStudent = asyncHandler(async (req: Request, res: Response) => {
+  const institutionId = req.user?.institutionId || req.body.institutionId;
+  const { parentId, studentId, relationship, isPrimary } = req.body;
+
+  const [parent, student] = await Promise.all([
+    Parent.findById(parentId),
+    Student.findById(studentId),
+  ]);
+  if (!parent || !student) throw ApiError.notFound('Parent or student not found');
+
+  const link = await ParentStudentLink.findOneAndUpdate(
+    { parentId, studentId },
+    {
+      $set: {
+        institutionId: institutionId || student.institutionId,
+        relationship: relationship || 'Guardian',
+        isPrimary: isPrimary ?? true,
+      },
+    },
+    { upsert: true, new: true }
+  );
+
+  return sendSuccess(res, link, 'Parent linked to student', 201);
+});
+
+export const getMyChildren = asyncHandler(async (req: Request, res: Response) => {
+  const parent = await Parent.findOne({ userId: req.user?.userId }).lean();
+  if (!parent) throw ApiError.notFound('Parent profile not found');
+
+  const links = await ParentStudentLink.find({ parentId: parent._id })
+    .populate({
+      path: 'studentId',
+      populate: [
+        { path: 'departmentId', select: 'name code' },
+        { path: 'programmeId', select: 'name code' },
+        { path: 'semesterId', select: 'name number' },
+        { path: 'sectionId', select: 'name' },
+      ],
+    })
+    .lean();
+
+  return sendSuccess(res, links, 'Linked children retrieved');
+});
