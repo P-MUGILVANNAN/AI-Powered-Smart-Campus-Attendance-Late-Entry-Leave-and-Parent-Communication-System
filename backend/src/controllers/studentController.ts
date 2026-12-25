@@ -8,7 +8,7 @@ import fs from 'fs';
 import { asyncHandler } from '../utils/asyncHandler';
 import { buildPagination, parsePaginationQuery, sendSuccess } from '../utils/ApiResponse';
 import { ApiError } from '../utils/ApiError';
-import { resolveInstitutionFilter } from '../middleware/auth';
+import { resolveInstitutionFilter, resolveWriteInstitutionId } from '../middleware/auth';
 import {
   AIRecommendation,
   AttendancePrediction,
@@ -193,11 +193,6 @@ export const getStudentFullDetails = asyncHandler(async (req: Request, res: Resp
 });
 
 export const createStudent = asyncHandler(async (req: Request, res: Response) => {
-  const institutionId =
-    req.user?.role === 'SUPER_ADMIN' ? req.body.institutionId : req.user?.institutionId;
-
-  if (!institutionId) throw ApiError.badRequest('institutionId is required');
-
   const {
     studentIdCode,
     registerNumber,
@@ -225,14 +220,26 @@ export const createStudent = asyncHandler(async (req: Request, res: Response) =>
     password,
   } = req.body;
 
+  const institutionId = await resolveWriteInstitutionId(req, { departmentId });
+
   const existingUser = await User.findOne({ email: email.toLowerCase() });
   if (existingUser) throw ApiError.conflict('A user with this email already exists');
+
+  const existingReg = await Student.findOne({
+    institutionId,
+    registerNumber: registerNumber.trim(),
+  }).lean();
+  if (existingReg) throw ApiError.conflict('A student with this register number already exists');
+
+  const resolvedIdCode = (studentIdCode || registerNumber).trim();
+  const resolvedRoll = (rollNumber || registerNumber).trim();
+  const resolvedAdmission = (admissionNumber || registerNumber).trim();
 
   const passwordHash = await bcrypt.hash(password || env.DEMO_PASSWORD, 10);
   const user = await User.create({
     institutionId,
     email: email.toLowerCase(),
-    institutionalId: registerNumber,
+    institutionalId: registerNumber.trim(),
     passwordHash,
     fullName,
     phone: mobileNumber,
@@ -246,10 +253,10 @@ export const createStudent = asyncHandler(async (req: Request, res: Response) =>
   const student = await Student.create({
     institutionId,
     userId: user._id,
-    studentIdCode,
-    registerNumber,
-    rollNumber,
-    admissionNumber,
+    studentIdCode: resolvedIdCode,
+    registerNumber: registerNumber.trim(),
+    rollNumber: resolvedRoll,
+    admissionNumber: resolvedAdmission,
     fullName,
     email: email.toLowerCase(),
     mobileNumber,
@@ -281,7 +288,7 @@ export const createStudent = asyncHandler(async (req: Request, res: Response) =>
     academicYearId,
     semesterId,
     sectionId,
-    rollNumber,
+    rollNumber: resolvedRoll,
     status: 'active',
   });
 
@@ -305,6 +312,10 @@ export const updateStudent = asyncHandler(async (req: Request, res: Response) =>
     ...resolveInstitutionFilter(req),
   };
 
+  if (req.body.departmentId) {
+    await resolveWriteInstitutionId(req, { departmentId: req.body.departmentId });
+  }
+
   const student = await Student.findOneAndUpdate(
     filter,
     { $set: req.body },
@@ -322,6 +333,40 @@ export const updateStudent = asyncHandler(async (req: Request, res: Response) =>
   }
 
   return sendSuccess(res, student, 'Student updated successfully');
+});
+
+export const deleteStudent = asyncHandler(async (req: Request, res: Response) => {
+  const filter: Record<string, unknown> = {
+    _id: req.params.id,
+    ...resolveInstitutionFilter(req),
+  };
+
+  if (req.body.departmentId) {
+    await resolveWriteInstitutionId(req, { departmentId: req.body.departmentId });
+  }
+
+  const student = await Student.findOne(filter);
+  if (!student) throw ApiError.notFound('Student not found');
+
+  await Promise.all([
+    StudentEnrollment.deleteMany({ studentId: student._id }),
+    ParentStudentLink.deleteMany({ studentId: student._id }),
+    User.findByIdAndDelete(student.userId),
+    Student.findByIdAndDelete(student._id),
+  ]);
+
+  await AuditLog.create({
+    institutionId: student.institutionId,
+    actorId: req.user?.userId,
+    actorRole: req.user?.role,
+    action: 'DELETE_STUDENT',
+    resourceType: 'Student',
+    resourceId: student._id.toString(),
+    description: `Deleted student ${student.fullName} (${student.registerNumber})`,
+    ipAddress: req.ip,
+  });
+
+  return sendSuccess(res, null, 'Student deleted successfully');
 });
 
 export const getStudentQrCode = asyncHandler(async (req: Request, res: Response) => {

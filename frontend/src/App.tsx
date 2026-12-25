@@ -1,8 +1,9 @@
-import { ReactNode } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { ReactNode, useEffect } from 'react';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useAuthStore } from './store/authStore';
 import { ToastContainer } from './components/ui/Toast';
+import { DashboardShell } from './components/layout/DashboardLayout';
 import { HomePage } from './pages/public/HomePage';
 import {
   AboutPage,
@@ -13,6 +14,7 @@ import {
   TermsPage,
 } from './pages/public/StaticPages';
 import { LoginPage } from './pages/auth/LoginPage';
+import { RegisterPage } from './pages/auth/RegisterPage';
 import { ForgotPasswordPage, ResetPasswordPage } from './pages/auth/ForgotResetPasswordPages';
 import { DashboardPage } from './pages/dashboard/DashboardPage';
 import { AcademicsPage } from './pages/modules/AcademicsPage';
@@ -44,9 +46,28 @@ const queryClient = new QueryClient({
   },
 });
 
+function ScrollToTop() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    window.scrollTo?.(0, 0);
+  }, [pathname]);
+  return null;
+}
+
+import { RoleName } from './types';
+
 function ProtectedRoute({ children }: { children: ReactNode }) {
   const token = useAuthStore((s) => s.accessToken);
   if (!token) return <Navigate to="/login" replace />;
+  return <>{children}</>;
+}
+
+function RoleRoute({ roles, children }: { roles: RoleName[]; children: ReactNode }) {
+  const user = useAuthStore((s) => s.user);
+  const userRoles = new Set<RoleName>(user ? [user.role, ...(user.additionalRoles || [])] : []);
+  if (!roles.some((r) => userRoles.has(r))) {
+    return <Navigate to="/dashboard" replace />;
+  }
   return <>{children}</>;
 }
 
@@ -54,6 +75,7 @@ export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
+        <ScrollToTop />
         <ToastContainer />
         <Routes>
           {/* Public Routes */}
@@ -67,30 +89,40 @@ export function App() {
 
           {/* Auth Routes */}
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/register" element={<RegisterPage />} />
           <Route path="/forgot-password" element={<ForgotPasswordPage />} />
           <Route path="/reset-password" element={<ResetPasswordPage />} />
 
-          {/* Protected Portal Routes */}
-          <Route path="/dashboard" element={<ProtectedRoute><DashboardPage /></ProtectedRoute>} />
-          <Route path="/academics" element={<ProtectedRoute><AcademicsPage /></ProtectedRoute>} />
-          <Route path="/students" element={<ProtectedRoute><StudentsPage /></ProtectedRoute>} />
-          <Route path="/students/:id" element={<ProtectedRoute><StudentDetailPage /></ProtectedRoute>} />
-          <Route path="/faculty" element={<ProtectedRoute><FacultyPage /></ProtectedRoute>} />
-          <Route path="/timetable" element={<ProtectedRoute><TimetablePage /></ProtectedRoute>} />
-          <Route path="/attendance" element={<ProtectedRoute><AttendancePage /></ProtectedRoute>} />
-          <Route path="/qr-scan" element={<ProtectedRoute><QrScanPage /></ProtectedRoute>} />
-          <Route path="/late-entries" element={<ProtectedRoute><LateEntriesPage /></ProtectedRoute>} />
-          <Route path="/leaves" element={<ProtectedRoute><LeavesPage /></ProtectedRoute>} />
-          <Route path="/gate-passes" element={<ProtectedRoute><GatePassesPage /></ProtectedRoute>} />
-          <Route path="/counselling" element={<ProtectedRoute><CounsellingPage /></ProtectedRoute>} />
-          <Route path="/ai-insights" element={<ProtectedRoute><AiInsightsPage /></ProtectedRoute>} />
-          <Route path="/communication" element={<ProtectedRoute><CommunicationPage /></ProtectedRoute>} />
-          <Route path="/reports" element={<ProtectedRoute><ReportsPage /></ProtectedRoute>} />
-          <Route path="/settings" element={<ProtectedRoute><SettingsPage /></ProtectedRoute>} />
-          <Route path="/audit-logs" element={<ProtectedRoute><AuditLogsPage /></ProtectedRoute>} />
-          <Route path="/profile" element={<ProtectedRoute><ProfilePage /></ProtectedRoute>} />
-          <Route path="/users-roles" element={<ProtectedRoute><UsersRolesPage /></ProtectedRoute>} />
-          <Route path="/parents" element={<ProtectedRoute><ParentsPage /></ProtectedRoute>} />
+          {/* Protected Portal Routes (persistent DashboardShell preserves sidebar scroll) */}
+          <Route element={<ProtectedRoute><DashboardShell /></ProtectedRoute>}>
+            <Route path="/dashboard" element={<DashboardPage />} />
+            <Route path="/academics" element={<AcademicsPage />} />
+            <Route path="/students" element={<StudentsPage />} />
+            <Route path="/students/:id" element={<StudentDetailPage />} />
+            <Route path="/faculty" element={<FacultyPage />} />
+            <Route path="/timetable" element={<TimetablePage />} />
+            <Route path="/attendance" element={<AttendancePage />} />
+            <Route path="/qr-scan" element={<QrScanPage />} />
+            <Route path="/late-entries" element={<LateEntriesPage />} />
+            <Route path="/leaves" element={<LeavesPage />} />
+            <Route path="/gate-passes" element={<GatePassesPage />} />
+            <Route path="/counselling" element={<CounsellingPage />} />
+            <Route path="/ai-insights" element={<AiInsightsPage />} />
+            <Route path="/communication" element={<CommunicationPage />} />
+            <Route
+              path="/reports"
+              element={
+                <RoleRoute roles={['SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD', 'CLASS_ADVISOR']}>
+                  <ReportsPage />
+                </RoleRoute>
+              }
+            />
+            <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/audit-logs" element={<AuditLogsPage />} />
+            <Route path="/profile" element={<ProfilePage />} />
+            <Route path="/users-roles" element={<UsersRolesPage />} />
+            <Route path="/parents" element={<ParentsPage />} />
+          </Route>
 
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

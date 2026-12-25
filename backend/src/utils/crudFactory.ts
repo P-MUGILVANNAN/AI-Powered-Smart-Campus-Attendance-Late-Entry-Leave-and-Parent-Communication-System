@@ -3,8 +3,16 @@ import { Model, PopulateOptions } from 'mongoose';
 import { asyncHandler } from './asyncHandler';
 import { buildPagination, parsePaginationQuery, sendSuccess } from './ApiResponse';
 import { ApiError } from './ApiError';
-import { resolveInstitutionFilter } from '../middleware/auth';
-import { AuditLog } from '../models';
+import { resolveInstitutionFilter, resolveWriteInstitutionId } from '../middleware/auth';
+import {
+  AcademicYear,
+  AuditLog,
+  Batch,
+  Campus,
+  Classroom,
+  Programme,
+  Semester,
+} from '../models';
 
 interface CrudOptions {
   resourceName: string;
@@ -77,8 +85,93 @@ export function createCrudController<T>(model: Model<T>, options: CrudOptions) {
 
   const create = asyncHandler(async (req: Request, res: Response) => {
     const body = { ...req.body };
-    if (institutionScoped && req.user?.role !== 'SUPER_ADMIN') {
-      body.institutionId = req.user?.institutionId;
+    if (institutionScoped) {
+      const resolvedInstitutionId = await resolveWriteInstitutionId(req, {
+        departmentId: typeof body.departmentId === 'string' ? body.departmentId : undefined,
+      });
+      body.institutionId = resolvedInstitutionId;
+
+      // Validate that related academic references belong to the same institution
+      const checks: Array<Promise<void>> = [];
+      if (body.campusId) {
+        checks.push(
+          Campus.findById(body.campusId)
+            .select('institutionId')
+            .lean()
+            .then((doc) => {
+              if (!doc) throw ApiError.badRequest('Selected campus does not exist');
+              if (doc.institutionId.toString() !== resolvedInstitutionId) {
+                throw ApiError.forbidden('Selected campus does not belong to your institution');
+              }
+            })
+        );
+      }
+      if (body.programmeId) {
+        checks.push(
+          Programme.findById(body.programmeId)
+            .select('institutionId')
+            .lean()
+            .then((doc) => {
+              if (!doc) throw ApiError.badRequest('Selected programme does not exist');
+              if (doc.institutionId.toString() !== resolvedInstitutionId) {
+                throw ApiError.forbidden('Selected programme does not belong to your institution');
+              }
+            })
+        );
+      }
+      if (body.academicYearId) {
+        checks.push(
+          AcademicYear.findById(body.academicYearId)
+            .select('institutionId')
+            .lean()
+            .then((doc) => {
+              if (!doc) throw ApiError.badRequest('Selected academic year does not exist');
+              if (doc.institutionId.toString() !== resolvedInstitutionId) {
+                throw ApiError.forbidden('Selected academic year does not belong to your institution');
+              }
+            })
+        );
+      }
+      if (body.semesterId) {
+        checks.push(
+          Semester.findById(body.semesterId)
+            .select('institutionId')
+            .lean()
+            .then((doc) => {
+              if (!doc) throw ApiError.badRequest('Selected semester does not exist');
+              if (doc.institutionId.toString() !== resolvedInstitutionId) {
+                throw ApiError.forbidden('Selected semester does not belong to your institution');
+              }
+            })
+        );
+      }
+      if (body.batchId) {
+        checks.push(
+          Batch.findById(body.batchId)
+            .select('institutionId')
+            .lean()
+            .then((doc) => {
+              if (!doc) throw ApiError.badRequest('Selected batch does not exist');
+              if (doc.institutionId.toString() !== resolvedInstitutionId) {
+                throw ApiError.forbidden('Selected batch does not belong to your institution');
+              }
+            })
+        );
+      }
+      if (body.classroomId) {
+        checks.push(
+          Classroom.findById(body.classroomId)
+            .select('institutionId')
+            .lean()
+            .then((doc) => {
+              if (!doc) throw ApiError.badRequest('Selected classroom does not exist');
+              if (doc.institutionId.toString() !== resolvedInstitutionId) {
+                throw ApiError.forbidden('Selected classroom does not belong to your institution');
+              }
+            })
+        );
+      }
+      await Promise.all(checks);
     }
 
     const created = await model.create(body);

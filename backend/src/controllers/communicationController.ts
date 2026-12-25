@@ -2,7 +2,7 @@ import { Request, Response } from 'express';
 import { asyncHandler } from '../utils/asyncHandler';
 import { buildPagination, parsePaginationQuery, sendSuccess } from '../utils/ApiResponse';
 import { ApiError } from '../utils/ApiError';
-import { resolveInstitutionFilter } from '../middleware/auth';
+import { resolveInstitutionFilter, resolveWriteInstitutionId } from '../middleware/auth';
 import {
   Announcement,
   AuditLog,
@@ -15,6 +15,7 @@ import {
   Notification,
   NotificationDelivery,
   NotificationTemplate,
+  Student,
   SystemSetting,
 } from '../models';
 import { emitToInstitution, emitToUser } from '../sockets/socketManager';
@@ -130,9 +131,18 @@ export const listAnnouncements = asyncHandler(async (req: Request, res: Response
 });
 
 export const createAnnouncement = asyncHandler(async (req: Request, res: Response) => {
-  const institutionId = req.user?.institutionId || req.body.institutionId;
+  const institutionId = await resolveWriteInstitutionId(req, {
+    departmentId: typeof req.body.departmentId === 'string' && req.body.departmentId ? req.body.departmentId : undefined,
+  });
+
   const ann = await Announcement.create({
-    ...req.body,
+    title: req.body.title,
+    content: req.body.content,
+    priority: req.body.priority || 'NORMAL',
+    audienceRoles: req.body.audienceRoles || [],
+    departmentId: req.body.departmentId || undefined,
+    sectionId: req.body.sectionId || undefined,
+    requiresAcknowledgement: Boolean(req.body.requiresAcknowledgement),
     institutionId,
     publishedByUserId: req.user?.userId,
     status: 'published',
@@ -140,6 +150,37 @@ export const createAnnouncement = asyncHandler(async (req: Request, res: Respons
 
   emitToInstitution(institutionId.toString(), 'announcement:new', ann);
   return sendSuccess(res, ann, 'Announcement published', 201);
+});
+
+export const updateAnnouncement = asyncHandler(async (req: Request, res: Response) => {
+  const filter: Record<string, unknown> = {
+    _id: req.params.id,
+    ...resolveInstitutionFilter(req),
+  };
+  const ann = await Announcement.findOneAndUpdate(
+    filter,
+    {
+      $set: {
+        ...(req.body.title !== undefined ? { title: req.body.title } : {}),
+        ...(req.body.content !== undefined ? { content: req.body.content } : {}),
+        ...(req.body.priority !== undefined ? { priority: req.body.priority } : {}),
+        ...(req.body.status !== undefined ? { status: req.body.status } : {}),
+      },
+    },
+    { new: true, runValidators: true }
+  );
+  if (!ann) throw ApiError.notFound('Announcement not found');
+  return sendSuccess(res, ann, 'Announcement updated');
+});
+
+export const deleteAnnouncement = asyncHandler(async (req: Request, res: Response) => {
+  const filter: Record<string, unknown> = {
+    _id: req.params.id,
+    ...resolveInstitutionFilter(req),
+  };
+  const ann = await Announcement.findOneAndDelete(filter);
+  if (!ann) throw ApiError.notFound('Announcement not found');
+  return sendSuccess(res, null, 'Announcement deleted');
 });
 
 // CONVERSATIONS & MESSAGES
@@ -267,13 +308,59 @@ export const listCounselling = asyncHandler(async (req: Request, res: Response) 
 });
 
 export const createCounselling = asyncHandler(async (req: Request, res: Response) => {
-  const institutionId = req.user?.institutionId || req.body.institutionId;
+  const institutionId = await resolveWriteInstitutionId(req, {
+    departmentId: req.body.departmentId,
+    studentId: req.body.studentId,
+  });
+
+  let departmentId = req.body.departmentId;
+  if (!departmentId && req.body.studentId) {
+    const stu = await Student.findById(req.body.studentId).select('departmentId').lean();
+    if (stu) departmentId = stu.departmentId;
+  }
+
   const record = await CounsellingRecord.create({
     ...req.body,
+    departmentId,
     institutionId,
     advisorUserId: req.user?.userId,
   });
   return sendSuccess(res, record, 'Counselling record created', 201);
+});
+
+export const updateCounselling = asyncHandler(async (req: Request, res: Response) => {
+  const filter: Record<string, unknown> = {
+    _id: req.params.id,
+    ...resolveInstitutionFilter(req),
+  };
+  const record = await CounsellingRecord.findOneAndUpdate(
+    filter,
+    {
+      $set: {
+        ...(req.body.concernCategory !== undefined ? { concernCategory: req.body.concernCategory } : {}),
+        ...(req.body.discussionSummary !== undefined ? { discussionSummary: req.body.discussionSummary } : {}),
+        ...(req.body.actionPlan !== undefined ? { actionPlan: req.body.actionPlan } : {}),
+        ...(req.body.followUpDate !== undefined ? { followUpDate: req.body.followUpDate || undefined } : {}),
+        ...(req.body.parentCommunicationNotes !== undefined ? { parentCommunicationNotes: req.body.parentCommunicationNotes } : {}),
+        ...(req.body.status !== undefined ? { status: req.body.status } : {}),
+        ...(req.body.status === 'RESOLVED' ? { resolvedAt: new Date() } : {}),
+      },
+    },
+    { new: true, runValidators: true }
+  );
+  if (!record) throw ApiError.notFound('Counselling record not found');
+  return sendSuccess(res, record, 'Counselling record updated');
+});
+
+export const deleteCounselling = asyncHandler(async (req: Request, res: Response) => {
+  const filter: Record<string, unknown> = {
+    _id: req.params.id,
+    ...resolveInstitutionFilter(req),
+  };
+  const record = await CounsellingRecord.findOneAndDelete(filter);
+  if (!record) throw ApiError.notFound('Counselling record not found');
+  await FollowUp.deleteMany({ counsellingRecordId: record._id });
+  return sendSuccess(res, null, 'Counselling record deleted');
 });
 
 export const addFollowUp = asyncHandler(async (req: Request, res: Response) => {

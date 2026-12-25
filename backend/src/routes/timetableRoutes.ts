@@ -11,6 +11,11 @@ router.post(
   authorize('SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD'),
   timetableController.createTimetableEntry
 );
+router.put(
+  '/:id',
+  authorize('SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD'),
+  timetableController.updateTimetableEntry
+);
 router.delete(
   '/:id',
   authorize('SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD'),

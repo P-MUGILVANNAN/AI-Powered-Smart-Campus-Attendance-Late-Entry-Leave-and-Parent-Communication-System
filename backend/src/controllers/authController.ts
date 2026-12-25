@@ -18,6 +18,19 @@ function setRefreshCookie(res: Response, token: string): void {
   });
 }
 
+export const register = asyncHandler(async (req: Request, res: Response) => {
+  const { fullName, email, phone, role, password } = req.body;
+  const user = await authService.registerUser({
+    fullName,
+    email,
+    phone,
+    role,
+    password,
+  });
+
+  return sendSuccess(res, { user }, 'Registration successful. Please sign in.', 201);
+});
+
 export const login = asyncHandler(async (req: Request, res: Response) => {
   const { emailOrId, password } = req.body;
   const result = await authService.loginUser({

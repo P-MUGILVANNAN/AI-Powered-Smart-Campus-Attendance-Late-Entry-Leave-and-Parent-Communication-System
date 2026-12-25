@@ -3,6 +3,10 @@
 @tailwind utilities;
 
 @layer base {
+  html {
+    scroll-padding-top: 4.5rem;
+  }
+
   body {
     font-family: 'Inter', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     @apply bg-[#F8FAFC] text-[#0F172A] dark:bg-slate-950 dark:text-slate-100;

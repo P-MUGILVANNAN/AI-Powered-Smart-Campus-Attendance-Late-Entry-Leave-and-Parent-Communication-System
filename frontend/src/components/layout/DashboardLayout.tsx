@@ -1,5 +1,5 @@
-import { ReactNode, useEffect, useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { createContext, ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
   BarChart3,
@@ -139,7 +139,7 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Reports',
     to: '/reports',
     icon: BarChart3,
-    roles: ['SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD', 'FACULTY', 'CLASS_ADVISOR', 'SECURITY', 'PARENT'],
+    roles: ['SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD', 'CLASS_ADVISOR'],
   },
   {
     label: 'Settings',
@@ -155,13 +155,35 @@ const NAV_ITEMS: NavItem[] = [
   },
 ];
 
-export function DashboardLayout({ children }: { children: ReactNode }) {
+const InsideDashboardShellContext = createContext(false);
+let savedSidebarScrollTop = 0;
+
+export function DashboardShell() {
+  return (
+    <DashboardLayout>
+      <InsideDashboardShellContext.Provider value={true}>
+        <Outlet />
+      </InsideDashboardShellContext.Provider>
+    </DashboardLayout>
+  );
+}
+
+export function DashboardLayout({ children }: { children?: ReactNode }) {
+  const insideShell = useContext(InsideDashboardShellContext);
+  if (insideShell) {
+    return <>{children}</>;
+  }
+  return <DashboardLayoutInner>{children}</DashboardLayoutInner>;
+}
+
+function DashboardLayoutInner({ children }: { children?: ReactNode }) {
   const { user, accessToken, logout } = useAuthStore();
   const { darkMode, toggleDarkMode } = useThemeStore();
   const addToast = useToastStore((s) => s.addToast);
   const location = useLocation();
   const navigate = useNavigate();
 
+  const navRef = useRef<HTMLElement | null>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -170,6 +192,12 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
     { _id: string; title: string; message: string; isRead: boolean; createdAt: string }[]
   >([]);
   const [globalSearch, setGlobalSearch] = useState('');
+
+  useLayoutEffect(() => {
+    if (navRef.current) {
+      navRef.current.scrollTop = savedSidebarScrollTop;
+    }
+  }, [location.pathname]);
 
   useEffect(() => {
     let mounted = true;
@@ -240,7 +268,7 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
     }
   };
 
-  const SidebarContent = (
+  const renderSidebarContent = (isDesktop = false) => (
     <div className="flex flex-col h-full bg-[#0F172A] text-slate-200">
       <div className="h-16 px-4 flex items-center justify-between border-b border-slate-800 shrink-0">
         <Link to="/dashboard" className="flex items-center gap-2.5 overflow-hidden">
@@ -255,6 +283,7 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
           )}
         </Link>
         <button
+          type="button"
           onClick={() => setCollapsed(!collapsed)}
           className="hidden lg:flex p-1.5 rounded-lg text-slate-400 hover:bg-slate-800 hover:text-white"
         >
@@ -262,7 +291,18 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
         </button>
       </div>
 
-      <nav className="flex-1 overflow-y-auto p-3 space-y-1 scrollbar-hide">
+      <nav
+        ref={isDesktop ? navRef : undefined}
+        onScroll={
+          isDesktop
+            ? (e) => {
+                savedSidebarScrollTop = e.currentTarget.scrollTop;
+              }
+            : undefined
+        }
+        aria-label={isDesktop ? 'Sidebar navigation' : 'Mobile sidebar navigation'}
+        className="flex-1 overflow-y-auto p-3 space-y-1 scrollbar-hide"
+      >
         {allowedNav.map((item) => {
           const Icon = item.icon;
           const active =
@@ -315,13 +355,13 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
           collapsed ? 'w-[72px]' : 'w-64'
         } sticky top-0 h-screen z-30`}
       >
-        {SidebarContent}
+        {renderSidebarContent(true)}
       </aside>
 
       {/* Mobile Sidebar */}
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div className="w-64 h-full">{SidebarContent}</div>
+          <div className="w-64 h-full">{renderSidebarContent(false)}</div>
           <div className="flex-1 bg-slate-900/50" onClick={() => setMobileOpen(false)}>
             <button className="p-3 m-3 rounded-full bg-white text-slate-900">
               <X className="w-5 h-5" />

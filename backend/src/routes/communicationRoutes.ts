@@ -27,6 +27,16 @@ announcementRouter.post(
   authorize('SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD', 'FACULTY', 'CLASS_ADVISOR'),
   comm.createAnnouncement
 );
+announcementRouter.put(
+  '/:id',
+  authorize('SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD', 'FACULTY', 'CLASS_ADVISOR'),
+  comm.updateAnnouncement
+);
+announcementRouter.delete(
+  '/:id',
+  authorize('SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD'),
+  comm.deleteAnnouncement
+);
 
 export const conversationRouter = Router();
 conversationRouter.use(authenticate);
@@ -42,6 +52,8 @@ export const counsellingRouter = Router();
 counsellingRouter.use(authenticate, authorize('SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD', 'CLASS_ADVISOR'));
 counsellingRouter.get('/', comm.listCounselling);
 counsellingRouter.post('/', comm.createCounselling);
+counsellingRouter.put('/:id', comm.updateCounselling);
+counsellingRouter.delete('/:id', comm.deleteCounselling);
 counsellingRouter.get('/:id/follow-ups', comm.getCounsellingFollowUps);
 counsellingRouter.post('/:id/follow-ups', comm.addFollowUp);
 

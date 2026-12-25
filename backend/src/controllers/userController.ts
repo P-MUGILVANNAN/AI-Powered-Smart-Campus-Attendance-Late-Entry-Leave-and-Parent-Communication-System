@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs';
 import { asyncHandler } from '../utils/asyncHandler';
 import { buildPagination, parsePaginationQuery, sendSuccess } from '../utils/ApiResponse';
 import { ApiError } from '../utils/ApiError';
-import { resolveInstitutionFilter } from '../middleware/auth';
+import { resolveInstitutionFilter, resolveWriteInstitutionId } from '../middleware/auth';
 import { AuditLog, Role, User } from '../models';
 
 export const listUsers = asyncHandler(async (req: Request, res: Response) => {
@@ -48,7 +48,9 @@ export const createUser = asyncHandler(async (req: Request, res: Response) => {
   }
 
   const targetInstitutionId =
-    req.user?.role === 'SUPER_ADMIN' ? institutionId : req.user?.institutionId;
+    role === 'SUPER_ADMIN'
+      ? institutionId
+      : await resolveWriteInstitutionId(req);
 
   const passwordHash = await bcrypt.hash(password, 10);
   const user = await User.create({
@@ -121,6 +123,91 @@ export const updateUserStatus = asyncHandler(async (req: Request, res: Response)
   });
 
   return sendSuccess(res, user, 'User status updated');
+});
+
+export const getUserById = asyncHandler(async (req: Request, res: Response) => {
+  const filter: Record<string, unknown> = {
+    _id: req.params.id,
+    ...resolveInstitutionFilter(req),
+  };
+  const user = await User.findOne(filter).populate('institutionId', 'name code').lean();
+  if (!user) throw ApiError.notFound('User not found');
+  return sendSuccess(res, user, 'User retrieved');
+});
+
+export const updateUser = asyncHandler(async (req: Request, res: Response) => {
+  const filter: Record<string, unknown> = {
+    _id: req.params.id,
+    ...resolveInstitutionFilter(req),
+  };
+  const { fullName, email, phone, institutionalId, role, status } = req.body;
+
+  if (role === 'SUPER_ADMIN' && req.user?.role !== 'SUPER_ADMIN') {
+    throw ApiError.forbidden('Only Super Admin can assign Super Admin role');
+  }
+
+  const user = await User.findOneAndUpdate(
+    filter,
+    {
+      $set: {
+        ...(fullName !== undefined ? { fullName } : {}),
+        ...(email !== undefined ? { email: String(email).toLowerCase() } : {}),
+        ...(phone !== undefined ? { phone } : {}),
+        ...(institutionalId !== undefined ? { institutionalId } : {}),
+        ...(role !== undefined ? { role } : {}),
+        ...(status !== undefined ? { status } : {}),
+      },
+    },
+    { new: true, runValidators: true }
+  ).lean();
+
+  if (!user) throw ApiError.notFound('User not found');
+
+  await AuditLog.create({
+    institutionId: req.user?.institutionId,
+    actorId: req.user?.userId,
+    actorRole: req.user?.role,
+    action: 'UPDATE_USER',
+    resourceType: 'User',
+    resourceId: req.params.id,
+    description: `Updated user ${user.email}`,
+    ipAddress: req.ip,
+  });
+
+  return sendSuccess(res, user, 'User updated successfully');
+});
+
+export const deleteUser = asyncHandler(async (req: Request, res: Response) => {
+  if (req.user?.userId === req.params.id) {
+    throw ApiError.badRequest('You cannot delete your own account');
+  }
+
+  const filter: Record<string, unknown> = {
+    _id: req.params.id,
+    ...resolveInstitutionFilter(req),
+  };
+
+  const user = await User.findOne(filter);
+  if (!user) throw ApiError.notFound('User not found');
+
+  if (user.role === 'SUPER_ADMIN' && req.user?.role !== 'SUPER_ADMIN') {
+    throw ApiError.forbidden('Cannot delete Super Admin account');
+  }
+
+  await User.findByIdAndDelete(user._id);
+
+  await AuditLog.create({
+    institutionId: req.user?.institutionId,
+    actorId: req.user?.userId,
+    actorRole: req.user?.role,
+    action: 'DELETE_USER',
+    resourceType: 'User',
+    resourceId: req.params.id,
+    description: `Deleted user ${user.email} (${user.role})`,
+    ipAddress: req.ip,
+  });
+
+  return sendSuccess(res, null, 'User deleted successfully');
 });
 
 export const listRoles = asyncHandler(async (_req: Request, res: Response) => {

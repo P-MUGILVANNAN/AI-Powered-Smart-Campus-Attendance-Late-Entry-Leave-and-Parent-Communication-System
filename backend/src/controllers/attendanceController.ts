@@ -4,7 +4,7 @@ import QRCode from 'qrcode';
 import { asyncHandler } from '../utils/asyncHandler';
 import { buildPagination, parsePaginationQuery, sendSuccess } from '../utils/ApiResponse';
 import { ApiError } from '../utils/ApiError';
-import { resolveInstitutionFilter } from '../middleware/auth';
+import { resolveInstitutionFilter, resolveWriteInstitutionId } from '../middleware/auth';
 import {
   AttendanceCorrection,
   AttendancePolicy,
@@ -12,6 +12,7 @@ import {
   AttendanceSession,
   AttendanceStatusType,
   AuditLog,
+  ClassAdvisorAssignment,
   Faculty,
   FacultyAssignment,
   Holiday,
@@ -19,6 +20,7 @@ import {
   ParentStudentLink,
   QRSession,
   Student,
+  Timetable,
 } from '../models';
 import { getStudentAttendanceSummary } from '../services/attendanceCalculationService';
 import { emitToInstitution, emitToUser } from '../sockets/socketManager';
@@ -90,7 +92,6 @@ export const listSessions = asyncHandler(async (req: Request, res: Response) => 
 });
 
 export const createOrStartSession = asyncHandler(async (req: Request, res: Response) => {
-  const institutionId = req.user?.institutionId || req.body.institutionId;
   const {
     departmentId,
     academicYearId,
@@ -105,9 +106,63 @@ export const createOrStartSession = asyncHandler(async (req: Request, res: Respo
     topicCovered,
   } = req.body;
 
+  const institutionId = await resolveWriteInstitutionId(req, { departmentId });
+
   const faculty = await Faculty.findOne({ userId: req.user?.userId });
-  const facultyId = faculty?._id || req.body.facultyId;
-  if (!facultyId) throw ApiError.badRequest('Faculty profile is required to start session');
+  let facultyId = faculty?._id?.toString() || (req.body.facultyId ? String(req.body.facultyId) : undefined);
+
+  // Allow Super Admin / College Admin / HOD to start a session by resolving the assigned faculty
+  if (!facultyId && ['SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD'].includes(req.user?.role || '')) {
+    const subAssign = await FacultyAssignment.findOne({
+      institutionId,
+      sectionId,
+      subjectId,
+      status: 'active',
+    })
+      .select('facultyId')
+      .lean();
+    if (subAssign) {
+      facultyId = subAssign.facultyId.toString();
+    } else {
+      const ttSlot = await Timetable.findOne({
+        institutionId,
+        sectionId,
+        subjectId,
+        status: 'active',
+      })
+        .select('facultyId')
+        .lean();
+      if (ttSlot) {
+        facultyId = ttSlot.facultyId.toString();
+      } else {
+        const advAssign = await ClassAdvisorAssignment.findOne({
+          institutionId,
+          sectionId,
+          status: 'active',
+        })
+          .select('facultyId')
+          .lean();
+        if (advAssign) {
+          facultyId = advAssign.facultyId.toString();
+        } else {
+          const anyDeptFaculty = await Faculty.findOne({
+            institutionId,
+            ...(departmentId ? { departmentId } : {}),
+            employmentStatus: 'active',
+          })
+            .select('_id')
+            .lean();
+          if (anyDeptFaculty) facultyId = anyDeptFaculty._id.toString();
+        }
+      }
+    }
+  }
+
+  if (!facultyId) {
+    throw ApiError.badRequest(
+      'No faculty profile is linked to your account or assigned to this class. Please select a faculty member.'
+    );
+  }
 
   // Verify faculty assignment unless admin/HOD
   if (req.user?.role === 'FACULTY') {
@@ -124,6 +179,19 @@ export const createOrStartSession = asyncHandler(async (req: Request, res: Respo
 
   const sessionDate = date ? new Date(date) : new Date();
   const dateString = formatDateString(sessionDate);
+
+  const duplicateSession = await AttendanceSession.findOne({
+    institutionId,
+    sectionId,
+    subjectId,
+    dateString,
+    periodNumber,
+  }).lean();
+  if (duplicateSession) {
+    throw ApiError.conflict(
+      `An attendance session for this section, subject, and period ${periodNumber} already exists on ${dateString}`
+    );
+  }
 
   // Check if date is a holiday
   const holiday = await Holiday.findOne({

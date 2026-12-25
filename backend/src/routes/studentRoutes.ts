@@ -38,5 +38,6 @@ router.get('/:id', studentController.getStudentById);
 router.get('/:id/details', studentController.getStudentFullDetails);
 router.get('/:id/qr-id', studentController.getStudentQrCode);
 router.put('/:id', authorize('SUPER_ADMIN', 'COLLEGE_ADMIN'), studentController.updateStudent);
+router.delete('/:id', authorize('SUPER_ADMIN', 'COLLEGE_ADMIN'), studentController.deleteStudent);
 
 export default router;

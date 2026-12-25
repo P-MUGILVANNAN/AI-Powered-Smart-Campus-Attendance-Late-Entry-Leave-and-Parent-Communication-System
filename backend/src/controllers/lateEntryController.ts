@@ -36,18 +36,37 @@ function getLocalTimeComponents(date: Date, timeZone = 'Asia/Kolkata') {
 }
 
 export const recordGateEntry = asyncHandler(async (req: Request, res: Response) => {
-  const institutionId = req.user?.institutionId || req.body.institutionId;
-  const { registerNumber, qrIdToken, verificationMethod, reason, remarks, arrivalTimeOverride } =
+  const { studentId, registerNumber, qrIdToken, verificationMethod, reason, remarks, arrivalTimeOverride } =
     req.body;
 
+  const isSuperAdmin = req.user?.role === 'SUPER_ADMIN';
+  const instScope: Record<string, unknown> = {};
+  if (!isSuperAdmin) {
+    if (!req.user?.institutionId) {
+      throw ApiError.forbidden('No institution is assigned to your account.');
+    }
+    instScope.institutionId = req.user.institutionId;
+  } else if (req.body.institutionId || req.user?.institutionId) {
+    instScope.institutionId = req.body.institutionId || req.user?.institutionId;
+  }
+
   let student = null;
-  if (qrIdToken) {
-    student = await Student.findOne({ institutionId, qrIdToken });
+  if (studentId) {
+    student = await Student.findOne({ ...instScope, _id: studentId });
+  } else if (qrIdToken) {
+    student = await Student.findOne({ ...instScope, qrIdToken: String(qrIdToken).trim() });
   } else if (registerNumber) {
-    student = await Student.findOne({ institutionId, registerNumber });
+    const normalizedReg = String(registerNumber).trim();
+    const escapedReg = normalizedReg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    student = await Student.findOne({
+      ...instScope,
+      registerNumber: { $regex: new RegExp(`^${escapedReg}$`, 'i') },
+    });
   }
 
   if (!student) throw ApiError.notFound('Student not found');
+
+  const institutionId = student.institutionId.toString();
 
   const policy = await LateEntryPolicy.findOne({ institutionId }).lean();
   const collegeStart = policy?.collegeStartTime || '09:00';
