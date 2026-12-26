@@ -1,5 +1,21 @@
 import mongoose, { Document, Schema, Types } from 'mongoose';
 
+export type TimetableApprovalStatus =
+  | 'DRAFT'
+  | 'PENDING_APPROVAL'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'CORRECTION_REQUIRED';
+
+export interface ITimetableApprovalHistoryEntry {
+  action: string;
+  actorUserId: Types.ObjectId;
+  actorName?: string;
+  role?: string;
+  remarks?: string;
+  timestamp: Date;
+}
+
 export interface ITimetable extends Document {
   institutionId: Types.ObjectId;
   departmentId: Types.ObjectId;
@@ -14,6 +30,14 @@ export interface ITimetable extends Document {
   subjectId: Types.ObjectId;
   facultyId: Types.ObjectId;
   classroomId?: Types.ObjectId;
+  classAdvisorId?: Types.ObjectId;
+  submittedByUserId?: Types.ObjectId;
+  submittedAt?: Date;
+  hodId?: Types.ObjectId;
+  approvedAt?: Date;
+  rejectionReason?: string;
+  approvalStatus: TimetableApprovalStatus;
+  approvalHistory: ITimetableApprovalHistoryEntry[];
   status: 'active' | 'inactive';
   createdAt: Date;
   updatedAt: Date;
@@ -39,6 +63,28 @@ const timetableSchema = new Schema<ITimetable>(
     subjectId: { type: Schema.Types.ObjectId, ref: 'Subject', required: true },
     facultyId: { type: Schema.Types.ObjectId, ref: 'Faculty', required: true, index: true },
     classroomId: { type: Schema.Types.ObjectId, ref: 'Classroom' },
+    classAdvisorId: { type: Schema.Types.ObjectId, ref: 'Faculty' },
+    submittedByUserId: { type: Schema.Types.ObjectId, ref: 'User' },
+    submittedAt: { type: Date },
+    hodId: { type: Schema.Types.ObjectId, ref: 'User' },
+    approvedAt: { type: Date },
+    rejectionReason: { type: String, trim: true },
+    approvalStatus: {
+      type: String,
+      enum: ['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'REJECTED', 'CORRECTION_REQUIRED'],
+      default: 'APPROVED',
+      index: true,
+    },
+    approvalHistory: [
+      {
+        action: { type: String, required: true },
+        actorUserId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+        actorName: { type: String },
+        role: { type: String },
+        remarks: { type: String },
+        timestamp: { type: Date, default: Date.now },
+      },
+    ],
     status: { type: String, enum: ['active', 'inactive'], default: 'active' },
   },
   { timestamps: true }

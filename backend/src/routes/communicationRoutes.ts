@@ -66,6 +66,7 @@ export const settingRouter = Router();
 settingRouter.use(authenticate, authorize('SUPER_ADMIN', 'COLLEGE_ADMIN'));
 settingRouter.get('/', comm.getSettings);
 settingRouter.put('/', comm.upsertSetting);
+settingRouter.post('/reset', comm.resetSetting);
 
 export const auditLogRouter = Router();
 auditLogRouter.use(authenticate, authorize('SUPER_ADMIN', 'COLLEGE_ADMIN'));

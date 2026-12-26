@@ -6,6 +6,11 @@ import { buildPagination, parsePaginationQuery, sendSuccess } from '../utils/Api
 import { ApiError } from '../utils/ApiError';
 import { resolveInstitutionFilter, resolveWriteInstitutionId } from '../middleware/auth';
 import {
+  assertStudentInDepartmentScope,
+  getFacultyDepartmentContext,
+  isDepartmentScopedRole,
+} from '../utils/departmentAccess';
+import {
   AttendanceCorrection,
   AttendancePolicy,
   AttendanceRecord,
@@ -17,10 +22,12 @@ import {
   FacultyAssignment,
   Holiday,
   Notification,
+  Parent,
   ParentStudentLink,
   QRSession,
   Student,
   Timetable,
+  User,
 } from '../models';
 import { getStudentAttendanceSummary } from '../services/attendanceCalculationService';
 import { emitToInstitution, emitToUser } from '../sockets/socketManager';
@@ -61,12 +68,31 @@ export const listSessions = asyncHandler(async (req: Request, res: Response) => 
   if (req.query.departmentId) filter.departmentId = req.query.departmentId;
   if (req.query.sectionId) filter.sectionId = req.query.sectionId;
   if (req.query.subjectId) filter.subjectId = req.query.subjectId;
+  if (req.query.facultyId) filter.facultyId = req.query.facultyId;
   if (req.query.status) filter.status = req.query.status;
   if (req.query.dateString) filter.dateString = req.query.dateString;
 
-  if (req.user?.role === 'FACULTY') {
-    const fac = await Faculty.findOne({ userId: req.user.userId });
-    if (fac) filter.facultyId = fac._id;
+  if (req.user?.role === 'FACULTY' || req.user?.role === 'CLASS_ADVISOR') {
+    const { faculty, departmentId } = await getFacultyDepartmentContext(req);
+    filter.facultyId = faculty._id;
+    filter.departmentId = departmentId;
+  } else if (req.user?.role === 'HOD') {
+    const { departmentId } = await getFacultyDepartmentContext(req);
+    filter.departmentId = departmentId;
+  } else if (req.user?.role === 'STUDENT') {
+    const stu = await Student.findOne({ userId: req.user.userId }).lean();
+    filter.status = 'FINALIZED';
+    filter.sectionId = stu ? stu.sectionId : null;
+  } else if (req.user?.role === 'PARENT') {
+    const parent = await Parent.findOne({ userId: req.user.userId }).lean();
+    const linkedStudentIds = parent
+      ? await ParentStudentLink.find({ parentId: parent._id }).distinct('studentId')
+      : [];
+    const linkedSections = linkedStudentIds.length
+      ? await Student.find({ _id: { $in: linkedStudentIds } }).distinct('sectionId')
+      : [];
+    filter.status = 'FINALIZED';
+    filter.sectionId = { $in: linkedSections };
   }
 
   const [sessions, total] = await Promise.all([
@@ -75,6 +101,9 @@ export const listSessions = asyncHandler(async (req: Request, res: Response) => 
       .populate('sectionId', 'name')
       .populate('subjectId', 'name code')
       .populate('facultyId', 'fullName employeeId')
+      .populate('submittedBy', 'fullName email role')
+      .populate('hodId', 'fullName email role')
+      .populate('finalizedBy', 'fullName email role')
       .sort({ [sortBy]: sortOrder })
       .skip(skip)
       .limit(limit)
@@ -165,7 +194,7 @@ export const createOrStartSession = asyncHandler(async (req: Request, res: Respo
   }
 
   // Verify faculty assignment unless admin/HOD
-  if (req.user?.role === 'FACULTY') {
+  if (req.user?.role === 'FACULTY' || req.user?.role === 'CLASS_ADVISOR') {
     const assigned = await FacultyAssignment.findOne({
       facultyId,
       sectionId,
@@ -232,6 +261,16 @@ export const createOrStartSession = asyncHandler(async (req: Request, res: Respo
     isSpecialSession: Boolean(isSpecialSession),
     topicCovered,
     totalEligible: eligibleStudents.length,
+    verificationHistory: [
+      {
+        action: 'CREATED_DRAFT',
+        actorUserId: req.user?.userId,
+        actorName: req.user?.fullName,
+        role: req.user?.role,
+        remarks: `Started attendance session for Period ${periodNumber} on ${dateString}`,
+        timestamp: new Date(),
+      },
+    ],
   });
 
   let qrData: { token: string; qrDataUrl: string; expiresAt: Date } | null = null;
@@ -276,9 +315,19 @@ export const getSessionDetails = asyncHandler(async (req: Request, res: Response
     .populate('sectionId', 'name')
     .populate('subjectId', 'name code')
     .populate('facultyId', 'fullName employeeId')
+    .populate('submittedBy', 'fullName email role')
+    .populate('hodId', 'fullName email role')
+    .populate('finalizedBy', 'fullName email role')
     .lean();
 
   if (!session) throw ApiError.notFound('Attendance session not found');
+
+  if (isDepartmentScopedRole(req.user?.role)) {
+    const { departmentId } = await getFacultyDepartmentContext(req);
+    if (session.departmentId._id.toString() !== departmentId.toString()) {
+      throw ApiError.forbidden('Access denied. You can only access sessions in your assigned department.');
+    }
+  }
 
   const [students, records, qrSession] = await Promise.all([
     Student.find({
@@ -302,11 +351,22 @@ export const submitManualAttendance = asyncHandler(async (req: Request, res: Res
     finalize?: boolean;
   };
 
+  if (finalize && !['SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD'].includes(req.user?.role || '')) {
+    throw ApiError.forbidden('Only an Admin or HOD can approve and finalize attendance');
+  }
+
   const session = await AttendanceSession.findOne({
     _id: req.params.id,
     ...resolveInstitutionFilter(req),
   });
   if (!session) throw ApiError.notFound('Attendance session not found');
+
+  if (isDepartmentScopedRole(req.user?.role)) {
+    const { departmentId } = await getFacultyDepartmentContext(req);
+    if (session.departmentId._id.toString() !== departmentId.toString()) {
+      throw ApiError.forbidden('Access denied. You can only access sessions in your assigned department.');
+    }
+  }
   if (session.status === 'FINALIZED') {
     throw ApiError.badRequest('Session is already finalized. Use attendance correction instead.');
   }
@@ -345,20 +405,98 @@ export const submitManualAttendance = asyncHandler(async (req: Request, res: Res
     else leaveCount++;
   }
 
+  const wasReturned = session.status === 'CORRECTION_REQUIRED' || session.status === 'REJECTED';
   session.presentCount = presentCount;
   session.absentCount = absentCount;
   session.lateCount = lateCount;
   session.leaveCount = leaveCount;
   session.submittedAt = new Date();
+  session.submittedBy = req.user?.userId as unknown as typeof session.submittedBy;
   session.status = finalize ? 'FINALIZED' : 'SUBMITTED';
+  if (!finalize) {
+    session.rejectionReason = undefined;
+  }
   if (finalize) {
+    session.hodId = req.user?.userId as unknown as typeof session.hodId;
+    session.verifiedAt = new Date();
     session.finalizedAt = new Date();
     session.finalizedBy = req.user?.userId as unknown as typeof session.finalizedBy;
   }
+  session.verificationHistory.push({
+    action: finalize ? 'APPROVED' : wasReturned ? 'RESUBMITTED' : 'SUBMITTED',
+    actorUserId: req.user?.userId as unknown as typeof session.facultyId,
+    actorName: req.user?.fullName,
+    role: req.user?.role,
+    remarks: finalize
+      ? 'Approved and finalized'
+      : wasReturned
+      ? 'Corrected and resubmitted for HOD verification'
+      : 'Submitted for HOD verification',
+    timestamp: new Date(),
+  });
   await session.save();
+
+  await AuditLog.create({
+    institutionId: session.institutionId,
+    actorId: req.user?.userId,
+    actorRole: req.user?.role,
+    action: finalize ? 'APPROVE_ATTENDANCE' : wasReturned ? 'RESUBMIT_ATTENDANCE' : 'SUBMIT_ATTENDANCE',
+    resourceType: 'AttendanceSession',
+    resourceId: session._id.toString(),
+    description: `${finalize ? 'Approved and finalized' : wasReturned ? 'Resubmitted' : 'Submitted'} attendance for ${session.dateString} Period ${session.periodNumber}`,
+  });
+
+  if (!finalize) {
+    const [hods, admins] = await Promise.all([
+      Faculty.find({
+        institutionId: session.institutionId,
+        departmentId: session.departmentId,
+        isHod: true,
+        employmentStatus: 'active',
+      })
+        .select('userId')
+        .lean(),
+      User.find({
+        institutionId: session.institutionId,
+        role: { $in: ['COLLEGE_ADMIN', 'SUPER_ADMIN'] },
+        status: 'active',
+      })
+        .select('_id')
+        .lean(),
+    ]);
+
+    for (const hod of hods) {
+      const notif = await Notification.create({
+        institutionId: session.institutionId,
+        recipientUserId: hod.userId,
+        category: 'SYSTEM',
+        title: wasReturned ? 'Attendance Resubmitted for Verification' : 'Attendance Pending HOD Verification',
+        message: `${req.user?.fullName || 'Faculty'} ${wasReturned ? 'resubmitted' : 'submitted'} attendance for ${session.dateString} Period ${session.periodNumber}.`,
+        priority: 'HIGH',
+        actionUrl: '/attendance',
+      });
+      emitToUser(hod.userId.toString(), 'notification:new', notif);
+    }
+
+    for (const adm of admins) {
+      const notif = await Notification.create({
+        institutionId: session.institutionId,
+        recipientUserId: adm._id,
+        category: 'SYSTEM',
+        title: 'Attendance Pending HOD Verification',
+        message: `Attendance for ${session.dateString} Period ${session.periodNumber} is awaiting HOD verification.`,
+        priority: 'MEDIUM',
+        actionUrl: '/dashboard',
+      });
+      emitToUser(adm._id.toString(), 'notification:new', notif);
+    }
+  }
 
   if (finalize) {
     await notifyParentsOfAbsentees(session._id.toString());
+    for (const entry of entries) {
+      void refreshStudentPredictionSafe(entry.studentId);
+    }
   }
 
   emitToInstitution(session.institutionId.toString(), 'attendance:updated', {
@@ -379,6 +517,13 @@ export const finalizeSession = asyncHandler(async (req: Request, res: Response) 
     ...resolveInstitutionFilter(req),
   });
   if (!session) throw ApiError.notFound('Attendance session not found');
+
+  if (isDepartmentScopedRole(req.user?.role)) {
+    const { departmentId } = await getFacultyDepartmentContext(req);
+    if (session.departmentId._id.toString() !== departmentId.toString()) {
+      throw ApiError.forbidden('Access denied. You can only access sessions in your assigned department.');
+    }
+  }
   if (session.status === 'FINALIZED') {
     return sendSuccess(res, session, 'Session already finalized');
   }
@@ -392,14 +537,38 @@ export const finalizeSession = asyncHandler(async (req: Request, res: Response) 
   ).length;
 
   session.status = 'FINALIZED';
+  session.hodId = req.user?.userId as unknown as typeof session.hodId;
+  session.verifiedAt = new Date();
   session.finalizedAt = new Date();
   session.finalizedBy = req.user?.userId as unknown as typeof session.finalizedBy;
+  session.verificationHistory.push({
+    action: 'APPROVED',
+    actorUserId: req.user?.userId as unknown as typeof session.facultyId,
+    actorName: req.user?.fullName,
+    role: req.user?.role,
+    remarks: 'Approved and finalized',
+    timestamp: new Date(),
+  });
   await session.save();
 
   await QRSession.updateOne({ attendanceSessionId: session._id }, { $set: { isActive: false } });
   await notifyParentsOfAbsentees(session._id.toString());
 
-  return sendSuccess(res, session, 'Attendance session finalized');
+  for (const rec of records) {
+    void refreshStudentPredictionSafe(rec.studentId.toString());
+  }
+
+  await AuditLog.create({
+    institutionId: session.institutionId,
+    actorId: req.user?.userId,
+    actorRole: req.user?.role,
+    action: 'APPROVE_ATTENDANCE',
+    resourceType: 'AttendanceSession',
+    resourceId: session._id.toString(),
+    description: `Admin approved attendance for ${session.dateString} Period ${session.periodNumber}`,
+  });
+
+  return sendSuccess(res, session, 'Attendance session approved and finalized');
 });
 
 async function notifyParentsOfAbsentees(sessionId: string): Promise<void> {
@@ -566,9 +735,22 @@ export const getStudentSummaryEndpoint = asyncHandler(async (req: Request, res: 
   const student = await Student.findById(studentId);
   if (!student) throw ApiError.notFound('Student not found');
 
+  if (req.user?.role !== 'SUPER_ADMIN' && student.institutionId.toString() !== req.user?.institutionId) {
+    throw ApiError.forbidden('Access denied');
+  }
+
   if (req.user?.role === 'STUDENT' && student.userId.toString() !== req.user.userId) {
     throw ApiError.forbidden('Access denied');
   }
+
+  if (req.user?.role === 'PARENT') {
+    const parent = await Parent.findOne({ userId: req.user.userId }).lean();
+    if (!parent) throw ApiError.forbidden('Parent profile not found');
+    const link = await ParentStudentLink.findOne({ parentId: parent._id, studentId: student._id }).lean();
+    if (!link) throw ApiError.forbidden('You can only access your linked student attendance');
+  }
+
+  await assertStudentInDepartmentScope(req, student);
 
   const summary = await getStudentAttendanceSummary(
     student.institutionId,
@@ -577,6 +759,93 @@ export const getStudentSummaryEndpoint = asyncHandler(async (req: Request, res: 
   );
 
   return sendSuccess(res, summary, 'Attendance summary retrieved');
+});
+
+export const getMyApprovedRecords = asyncHandler(async (req: Request, res: Response) => {
+  if (!req.user) throw ApiError.unauthorized();
+
+  let targetStudent: any = null;
+  let children: any[] = [];
+
+  if (req.user.role === 'STUDENT') {
+    targetStudent = await Student.findOne({ userId: req.user.userId })
+      .populate('departmentId', 'name code')
+      .populate('sectionId', 'name')
+      .populate('semesterId', 'name number')
+      .lean();
+  } else if (req.user.role === 'PARENT') {
+    const parent = await Parent.findOne({ userId: req.user.userId }).lean();
+    if (!parent) throw ApiError.forbidden('Parent profile not found');
+    const links = await ParentStudentLink.find({ parentId: parent._id })
+      .populate({
+        path: 'studentId',
+        populate: [
+          { path: 'departmentId', select: 'name code' },
+          { path: 'sectionId', select: 'name' },
+          { path: 'semesterId', select: 'name number' },
+        ],
+      })
+      .lean();
+    children = links.map((l) => l.studentId).filter(Boolean);
+    const requestedId = typeof req.query.studentId === 'string' ? req.query.studentId : undefined;
+    if (requestedId) {
+      targetStudent = children.find((c: any) => c._id.toString() === requestedId);
+      if (!targetStudent) throw ApiError.forbidden('You can only access your linked student attendance');
+    } else {
+      targetStudent = children[0] || null;
+    }
+  }
+
+  if (!targetStudent) {
+    return sendSuccess(res, { student: null, children, summary: null, records: [] }, 'No student record found');
+  }
+
+  const finalizedSessions = await AttendanceSession.find({
+    institutionId: targetStudent.institutionId,
+    status: 'FINALIZED',
+  })
+    .select('_id submittedBy finalizedBy submittedAt finalizedAt')
+    .populate('submittedBy', 'fullName')
+    .populate('finalizedBy', 'fullName')
+    .lean();
+
+  const sessionMap = new Map(finalizedSessions.map((s) => [s._id.toString(), s]));
+  const finalizedSessionIds = finalizedSessions.map((s) => s._id);
+
+  const [summary, records] = await Promise.all([
+    getStudentAttendanceSummary(targetStudent.institutionId, targetStudent._id, targetStudent.semesterId?._id || targetStudent.semesterId),
+    AttendanceRecord.find({
+      institutionId: targetStudent.institutionId,
+      studentId: targetStudent._id,
+      sessionId: { $in: finalizedSessionIds },
+    })
+      .populate('subjectId', 'name code')
+      .populate('facultyId', 'fullName employeeId')
+      .sort({ date: -1, periodNumber: -1 })
+      .limit(100)
+      .lean(),
+  ]);
+
+  const enrichedRecords = records.map((r) => {
+    const sess = sessionMap.get(r.sessionId.toString());
+    return {
+      ...r,
+      approvalStatus: 'APPROVED',
+      approvedBy: (sess?.finalizedBy as { fullName?: string } | undefined)?.fullName || 'Admin',
+      approvedAt: sess?.finalizedAt || null,
+    };
+  });
+
+  return sendSuccess(
+    res,
+    {
+      student: targetStudent,
+      children,
+      summary,
+      records: enrichedRecords,
+    },
+    'Approved attendance records retrieved'
+  );
 });
 
 export const requestCorrection = asyncHandler(async (req: Request, res: Response) => {
@@ -666,4 +935,209 @@ export const reviewCorrection = asyncHandler(async (req: Request, res: Response)
   });
 
   return sendSuccess(res, correction, `Attendance correction ${action.toLowerCase()}`);
+});
+
+export const verifySessionByHod = asyncHandler(async (req: Request, res: Response) => {
+  const { action, rejectionReason, remarks } = req.body as {
+    action: 'APPROVED' | 'REJECTED' | 'CORRECTION_REQUIRED';
+    rejectionReason?: string;
+    remarks?: string;
+  };
+
+  if (!['APPROVED', 'REJECTED', 'CORRECTION_REQUIRED'].includes(action)) {
+    throw ApiError.badRequest('Action must be APPROVED, REJECTED, or CORRECTION_REQUIRED');
+  }
+  const reasonText = String(rejectionReason || remarks || '').trim();
+  if ((action === 'REJECTED' || action === 'CORRECTION_REQUIRED') && !reasonText) {
+    throw ApiError.badRequest('A reason or correction note is required when rejecting or requesting corrections');
+  }
+
+  const session = await AttendanceSession.findOne({
+    _id: req.params.id,
+    ...resolveInstitutionFilter(req),
+  });
+  if (!session) throw ApiError.notFound('Attendance session not found');
+
+  const { departmentId } = await getFacultyDepartmentContext(req);
+  if (session.departmentId.toString() !== departmentId.toString()) {
+    throw ApiError.forbidden('Access denied. HOD can only verify attendance within their own department.');
+  }
+  if (session.status === 'FINALIZED') {
+    throw ApiError.badRequest('Attendance session is already approved and finalized');
+  }
+
+  const records = await AttendanceRecord.find({ sessionId: session._id }).lean();
+  session.presentCount = records.filter((r) => r.status === 'PRESENT').length;
+  session.absentCount = records.filter((r) => r.status === 'ABSENT').length;
+  session.lateCount = records.filter((r) => r.status === 'LATE').length;
+  session.leaveCount = records.filter((r) =>
+    ['APPROVED_LEAVE', 'MEDICAL_LEAVE', 'ON_DUTY', 'EXCUSED'].includes(r.status)
+  ).length;
+
+  const now = new Date();
+  session.hodId = req.user?.userId as unknown as typeof session.hodId;
+  session.verifiedAt = now;
+
+  if (action === 'APPROVED') {
+    session.status = 'FINALIZED';
+    session.finalizedAt = now;
+    session.finalizedBy = req.user?.userId as unknown as typeof session.finalizedBy;
+    session.rejectionReason = undefined;
+  } else {
+    session.status = action;
+    session.rejectionReason = reasonText;
+  }
+
+  session.verificationHistory.push({
+    action,
+    actorUserId: req.user?.userId as unknown as typeof session.facultyId,
+    actorName: req.user?.fullName,
+    role: req.user?.role,
+    remarks: action === 'APPROVED' ? reasonText || 'Verified and approved by HOD' : reasonText,
+    timestamp: now,
+  });
+
+  await session.save();
+
+  if (action === 'APPROVED') {
+    await QRSession.updateOne({ attendanceSessionId: session._id }, { $set: { isActive: false } });
+    await notifyParentsOfAbsentees(session._id.toString());
+    for (const rec of records) {
+      void refreshStudentPredictionSafe(rec.studentId.toString());
+    }
+  }
+
+  // Notify Faculty and Admin
+  const facultyDoc = await Faculty.findById(session.facultyId).select('userId').lean();
+  const facultyUserIds = new Set<string>();
+  if (session.submittedBy) facultyUserIds.add(session.submittedBy.toString());
+  if (facultyDoc?.userId) facultyUserIds.add(facultyDoc.userId.toString());
+
+  const statusTitle =
+    action === 'APPROVED'
+      ? 'Attendance Approved by HOD'
+      : action === 'CORRECTION_REQUIRED'
+      ? 'Attendance Correction Requested'
+      : 'Attendance Rejected by HOD';
+  const statusMsg =
+    action === 'APPROVED'
+      ? `Your attendance for ${session.dateString} Period ${session.periodNumber} has been verified and approved.`
+      : `HOD returned attendance for ${session.dateString} Period ${session.periodNumber}: ${reasonText}`;
+
+  for (const uid of facultyUserIds) {
+    const notif = await Notification.create({
+      institutionId: session.institutionId,
+      recipientUserId: uid,
+      category: 'SYSTEM',
+      title: statusTitle,
+      message: statusMsg,
+      priority: action === 'APPROVED' ? 'MEDIUM' : 'HIGH',
+      actionUrl: '/attendance',
+    });
+    emitToUser(uid, 'notification:new', notif);
+  }
+
+  const admins = await User.find({
+    institutionId: session.institutionId,
+    role: { $in: ['COLLEGE_ADMIN', 'SUPER_ADMIN'] },
+    status: 'active',
+  })
+    .select('_id')
+    .lean();
+  for (const adm of admins) {
+    const notif = await Notification.create({
+      institutionId: session.institutionId,
+      recipientUserId: adm._id,
+      category: 'SYSTEM',
+      title: `HOD ${action === 'APPROVED' ? 'Approved' : action === 'CORRECTION_REQUIRED' ? 'Requested Correction on' : 'Rejected'} Attendance`,
+      message: `${req.user?.fullName || 'HOD'} ${action === 'APPROVED' ? 'verified and approved' : 'returned'} attendance for ${session.dateString} Period ${session.periodNumber}.`,
+      priority: 'MEDIUM',
+      actionUrl: '/dashboard',
+    });
+    emitToUser(adm._id.toString(), 'notification:new', notif);
+  }
+
+  await AuditLog.create({
+    institutionId: session.institutionId,
+    actorId: req.user?.userId,
+    actorRole: req.user?.role,
+    action: `HOD_ATTENDANCE_${action}`,
+    resourceType: 'AttendanceSession',
+    resourceId: session._id.toString(),
+    description: `HOD ${action.toLowerCase()} attendance for ${session.dateString} Period ${session.periodNumber}${reasonText ? `: ${reasonText}` : ''}`,
+  });
+
+  emitToInstitution(session.institutionId.toString(), 'attendance:updated', {
+    sessionId: session._id,
+    status: session.status,
+  });
+
+  return sendSuccess(res, session, `Attendance ${action.toLowerCase()}`);
+});
+
+export const getAttendanceMonitoring = asyncHandler(async (req: Request, res: Response) => {
+  const baseFilter: Record<string, unknown> = resolveInstitutionFilter(req);
+
+  if (req.user?.role === 'HOD') {
+    const { departmentId } = await getFacultyDepartmentContext(req);
+    baseFilter.departmentId = departmentId;
+  } else if (req.query.departmentId) {
+    baseFilter.departmentId = req.query.departmentId;
+  }
+
+  const queryFilter: Record<string, unknown> = { ...baseFilter };
+  if (req.query.sectionId) queryFilter.sectionId = req.query.sectionId;
+  if (req.query.subjectId) queryFilter.subjectId = req.query.subjectId;
+  if (req.query.facultyId) queryFilter.facultyId = req.query.facultyId;
+  if (req.query.dateString) queryFilter.dateString = req.query.dateString;
+  if (req.query.status) queryFilter.status = req.query.status;
+
+  const [allForCounts, sessions] = await Promise.all([
+    AttendanceSession.find(baseFilter).select('status').lean(),
+    AttendanceSession.find(queryFilter)
+      .populate('departmentId', 'name code')
+      .populate('sectionId', 'name')
+      .populate('semesterId', 'name number')
+      .populate('subjectId', 'name code')
+      .populate('facultyId', 'fullName employeeId')
+      .populate('submittedBy', 'fullName email')
+      .populate('hodId', 'fullName email')
+      .populate('finalizedBy', 'fullName email')
+      .sort({ date: -1, periodNumber: -1, createdAt: -1 })
+      .limit(100)
+      .lean(),
+  ]);
+
+  const search = String(req.query.search || '').trim().toLowerCase();
+  const filteredSessions = search
+    ? sessions.filter((s: any) => {
+        const hay = [
+          s.departmentId?.name,
+          s.departmentId?.code,
+          s.sectionId?.name,
+          s.subjectId?.name,
+          s.subjectId?.code,
+          s.facultyId?.fullName,
+          s.hodId?.fullName,
+          s.finalizedBy?.fullName,
+          s.dateString,
+          s.rejectionReason,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        return hay.includes(search);
+      })
+    : sessions;
+
+  const summary = {
+    totalSubmissions: allForCounts.filter((s) => s.status !== 'DRAFT').length,
+    draftCount: allForCounts.filter((s) => s.status === 'DRAFT').length,
+    pendingVerification: allForCounts.filter((s) => s.status === 'SUBMITTED').length,
+    approved: allForCounts.filter((s) => s.status === 'FINALIZED').length,
+    rejected: allForCounts.filter((s) => s.status === 'REJECTED').length,
+    correctionRequired: allForCounts.filter((s) => s.status === 'CORRECTION_REQUIRED').length,
+  };
+
+  return sendSuccess(res, { summary, sessions: filteredSessions }, 'Attendance monitoring data retrieved');
 });

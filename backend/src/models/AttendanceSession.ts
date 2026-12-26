@@ -1,5 +1,14 @@
 import mongoose, { Document, Schema, Types } from 'mongoose';
 
+export interface IAttendanceVerificationHistoryEntry {
+  action: string;
+  actorUserId: Types.ObjectId;
+  actorName?: string;
+  role?: string;
+  remarks?: string;
+  timestamp: Date;
+}
+
 export interface IAttendanceSession extends Document {
   institutionId: Types.ObjectId;
   departmentId: Types.ObjectId;
@@ -13,13 +22,25 @@ export interface IAttendanceSession extends Document {
   dateString: string; // YYYY-MM-DD in institution timezone
   periodNumber: number;
   method: 'MANUAL' | 'QR' | 'STUDENT_ID';
-  status: 'DRAFT' | 'ACTIVE' | 'SUBMITTED' | 'FINALIZED' | 'CANCELLED';
+  status:
+    | 'DRAFT'
+    | 'ACTIVE'
+    | 'SUBMITTED'
+    | 'CORRECTION_REQUIRED'
+    | 'FINALIZED'
+    | 'REJECTED'
+    | 'CANCELLED';
   isSpecialSession: boolean;
   topicCovered?: string;
   startedAt: Date;
   submittedAt?: Date;
+  submittedBy?: Types.ObjectId;
+  hodId?: Types.ObjectId;
+  verifiedAt?: Date;
   finalizedAt?: Date;
   finalizedBy?: Types.ObjectId;
+  rejectionReason?: string;
+  verificationHistory: IAttendanceVerificationHistoryEntry[];
   totalEligible: number;
   presentCount: number;
   absentCount: number;
@@ -45,7 +66,7 @@ const attendanceSessionSchema = new Schema<IAttendanceSession>(
     method: { type: String, enum: ['MANUAL', 'QR', 'STUDENT_ID'], default: 'MANUAL' },
     status: {
       type: String,
-      enum: ['DRAFT', 'ACTIVE', 'SUBMITTED', 'FINALIZED', 'CANCELLED'],
+      enum: ['DRAFT', 'ACTIVE', 'SUBMITTED', 'CORRECTION_REQUIRED', 'FINALIZED', 'REJECTED', 'CANCELLED'],
       default: 'DRAFT',
       index: true,
     },
@@ -53,8 +74,22 @@ const attendanceSessionSchema = new Schema<IAttendanceSession>(
     topicCovered: { type: String },
     startedAt: { type: Date, default: Date.now },
     submittedAt: { type: Date },
+    submittedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    hodId: { type: Schema.Types.ObjectId, ref: 'User' },
+    verifiedAt: { type: Date },
     finalizedAt: { type: Date },
     finalizedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    rejectionReason: { type: String, trim: true },
+    verificationHistory: [
+      {
+        action: { type: String, required: true },
+        actorUserId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+        actorName: { type: String },
+        role: { type: String },
+        remarks: { type: String },
+        timestamp: { type: Date, default: Date.now },
+      },
+    ],
     totalEligible: { type: Number, default: 0 },
     presentCount: { type: Number, default: 0 },
     absentCount: { type: Number, default: 0 },

@@ -25,6 +25,7 @@ import {
   Timetable,
 } from '../models';
 import { getStudentAttendanceSummary } from '../services/attendanceCalculationService';
+import { getFacultyDepartmentContext } from '../utils/departmentAccess';
 
 async function assertCanAccessStudentAi(req: Request, student: IStudent): Promise<void> {
   if (!req.user) throw ApiError.unauthorized();
@@ -53,22 +54,19 @@ async function assertCanAccessStudentAi(req: Request, student: IStudent): Promis
   }
 
   if (req.user.role === 'HOD') {
-    const faculty = await Faculty.findOne({ userId: req.user.userId }).lean();
-    if (!faculty || student.departmentId.toString() !== faculty.departmentId.toString()) {
-      throw ApiError.forbidden('HOD can only access students in their department');
+    const { departmentId } = await getFacultyDepartmentContext(req);
+    if (student.departmentId.toString() !== departmentId.toString()) {
+      throw ApiError.forbidden('HOD can only access students in their assigned department');
     }
     return;
   }
 
   if (req.user.role === 'FACULTY' || req.user.role === 'CLASS_ADVISOR') {
-    const faculty = await Faculty.findOne({ userId: req.user.userId }).lean();
-    if (!faculty) throw ApiError.forbidden('Faculty profile not found');
-    const [subAssigns, advAssigns] = await Promise.all([
-      FacultyAssignment.find({ facultyId: faculty._id, status: 'active' }).distinct('sectionId'),
-      ClassAdvisorAssignment.find({ facultyId: faculty._id, status: 'active' }).distinct('sectionId'),
-    ]);
-    const allowedSections = new Set([...subAssigns.map(String), ...advAssigns.map(String)]);
-    if (!allowedSections.has(student.sectionId.toString())) {
+    const { departmentId, allowedSectionIds } = await getFacultyDepartmentContext(req);
+    if (student.departmentId.toString() !== departmentId.toString()) {
+      throw ApiError.forbidden('You can only access students in your assigned department');
+    }
+    if (!allowedSectionIds.includes(student.sectionId.toString())) {
       throw ApiError.forbidden('You can only access AI analytics for students in your assigned classes');
     }
     return;
