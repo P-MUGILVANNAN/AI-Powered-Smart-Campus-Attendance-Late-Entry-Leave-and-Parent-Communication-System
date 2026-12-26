@@ -235,6 +235,11 @@ export const createStudent = asyncHandler(async (req: Request, res: Response) =>
   const resolvedRoll = (rollNumber || registerNumber).trim();
   const resolvedAdmission = (admissionNumber || registerNumber).trim();
 
+  if (password !== undefined && String(password).length > 0 && String(password).length < 8) {
+    throw ApiError.badRequest('Password must be at least 8 characters');
+  }
+
+  const initialStatus = req.body.accountStatus === 'inactive' ? 'inactive' : 'active';
   const passwordHash = await bcrypt.hash(password || env.DEMO_PASSWORD, 10);
   const user = await User.create({
     institutionId,
@@ -244,8 +249,8 @@ export const createStudent = asyncHandler(async (req: Request, res: Response) =>
     fullName,
     phone: mobileNumber,
     role: 'STUDENT',
-    mustChangePassword: true,
-    status: 'active',
+    mustChangePassword: !password,
+    status: initialStatus,
   });
 
   const qrIdToken = `CSAI-STU-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
@@ -277,7 +282,7 @@ export const createStudent = asyncHandler(async (req: Request, res: Response) =>
     parentEmail,
     emergencyContact,
     qrIdToken,
-    accountStatus: 'active',
+    accountStatus: req.body.accountStatus || 'active',
   });
 
   await StudentEnrollment.create({
@@ -367,6 +372,78 @@ export const deleteStudent = asyncHandler(async (req: Request, res: Response) =>
   });
 
   return sendSuccess(res, null, 'Student deleted successfully');
+});
+
+export const resetStudentPassword = asyncHandler(async (req: Request, res: Response) => {
+  const { newPassword } = req.body;
+  if (!newPassword || String(newPassword).length < 8) {
+    throw ApiError.badRequest('New password must be at least 8 characters');
+  }
+
+  const filter: Record<string, unknown> = {
+    _id: req.params.id,
+    ...resolveInstitutionFilter(req),
+  };
+  const student = await Student.findOne(filter);
+  if (!student) throw ApiError.notFound('Student not found');
+
+  const passwordHash = await bcrypt.hash(String(newPassword), 10);
+  await User.findByIdAndUpdate(student.userId, {
+    $set: {
+      passwordHash,
+      mustChangePassword: false,
+      failedLoginAttempts: 0,
+      lockedUntil: undefined,
+    },
+  });
+
+  await AuditLog.create({
+    institutionId: student.institutionId,
+    actorId: req.user?.userId,
+    actorRole: req.user?.role,
+    action: 'RESET_STUDENT_PASSWORD',
+    resourceType: 'Student',
+    resourceId: student._id.toString(),
+    description: `Admin reset password for student ${student.registerNumber}`,
+    ipAddress: req.ip,
+  });
+
+  return sendSuccess(res, null, 'Student password reset successfully');
+});
+
+export const updateStudentStatus = asyncHandler(async (req: Request, res: Response) => {
+  const { accountStatus } = req.body;
+  if (!['active', 'inactive', 'graduated', 'suspended'].includes(accountStatus)) {
+    throw ApiError.badRequest('Invalid student status');
+  }
+
+  const filter: Record<string, unknown> = {
+    _id: req.params.id,
+    ...resolveInstitutionFilter(req),
+  };
+  const student = await Student.findOneAndUpdate(
+    filter,
+    { $set: { accountStatus } },
+    { new: true }
+  );
+  if (!student) throw ApiError.notFound('Student not found');
+
+  await User.findByIdAndUpdate(student.userId, {
+    $set: { status: accountStatus === 'active' ? 'active' : 'inactive' },
+  });
+
+  await AuditLog.create({
+    institutionId: student.institutionId,
+    actorId: req.user?.userId,
+    actorRole: req.user?.role,
+    action: 'UPDATE_STUDENT_STATUS',
+    resourceType: 'Student',
+    resourceId: student._id.toString(),
+    description: `Updated student ${student.registerNumber} status to ${accountStatus}`,
+    ipAddress: req.ip,
+  });
+
+  return sendSuccess(res, student, `Student ${accountStatus === 'active' ? 'activated' : 'deactivated'} successfully`);
 });
 
 export const getStudentQrCode = asyncHandler(async (req: Request, res: Response) => {

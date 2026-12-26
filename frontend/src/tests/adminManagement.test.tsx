@@ -241,43 +241,84 @@ describe('Admin Dashboard User & Department Management', () => {
     });
   });
 
-  it('automatically resolves institutionId from selected department when saving a new student', async () => {
+  it('opens unified Add User modal from StudentsPage with dynamic fields and creates student account', async () => {
     vi.mocked(api.post).mockResolvedValueOnce({ data: { data: { _id: 'stu-new' } } });
 
     renderWithProviders(<StudentsPage />);
     await waitFor(() => expect(screen.getByText('Aarav Sharma')).toBeInTheDocument());
 
+    // Ensure no Activate/Deactivate buttons exist
+    expect(screen.queryByRole('button', { name: /Deactivate Student/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Activate Student/i })).not.toBeInTheDocument();
+
     fireEvent.click(screen.getByRole('button', { name: /Add Student/i }));
 
-    fireEvent.change(screen.getByPlaceholderText('Full Name'), { target: { value: 'Diya Nair' } });
-    fireEvent.change(screen.getByPlaceholderText('e.g. 21CS001'), { target: { value: '21CS099' } });
-    fireEvent.change(screen.getByPlaceholderText('student@college.edu'), { target: { value: 'diya@college.edu' } });
-    fireEvent.change(screen.getAllByPlaceholderText('+91 9876543210')[0], { target: { value: '+91 9876500099' } });
+    fireEvent.change(screen.getByLabelText(/^Login ID \*/i), { target: { value: '21CS099' } });
+    fireEvent.change(screen.getByLabelText(/^Full Name \*/i), { target: { value: 'Diya Nair' } });
+    fireEvent.change(screen.getByLabelText(/^Email Address \*/i), { target: { value: 'diya@college.edu' } });
+    fireEvent.change(screen.getByLabelText(/^Mobile Number \*/i), { target: { value: '+91 9876500099' } });
+    fireEvent.change(screen.getByLabelText(/^Register Number \*/i), { target: { value: '21CS099' } });
 
-    fireEvent.change(screen.getByDisplayValue('Select Department'), { target: { value: 'dept-1' } });
-    expect(screen.getByDisplayValue('2025-2026')).toBeInTheDocument();
-    fireEvent.change(screen.getByDisplayValue('Select Semester'), { target: { value: 'sem-1' } });
-    fireEvent.change(screen.getByDisplayValue('Select Section'), { target: { value: 'sec-1' } });
+    fireEvent.change(screen.getByLabelText(/^Department \*/i), { target: { value: 'dept-1' } });
+    fireEvent.change(screen.getByLabelText(/^Programme \*/i), { target: { value: 'prog-1' } });
+    fireEvent.change(screen.getByLabelText(/^Academic Year \*/i), { target: { value: 'year-1' } });
+    fireEvent.change(screen.getByLabelText(/^Semester \*/i), { target: { value: 'sem-1' } });
+    fireEvent.change(screen.getByLabelText(/^Section \*/i), { target: { value: 'sec-1' } });
 
-    fireEvent.click(screen.getByRole('button', { name: /Save Student/i }));
+    // Show/hide password toggle
+    const pwdInput = screen.getByLabelText(/^Password \(min 8 chars\) \*/i) as HTMLInputElement;
+    const confirmInput = screen.getByLabelText(/^Confirm Password \*/i) as HTMLInputElement;
+    expect(pwdInput.type).toBe('password');
+    fireEvent.click(screen.getByRole('button', { name: /^Show password$/i }));
+    expect(pwdInput.type).toBe('text');
+
+    fireEvent.change(pwdInput, { target: { value: 'StudentPass1' } });
+    fireEvent.change(confirmInput, { target: { value: 'StudentPass1' } });
+
+    fireEvent.click(screen.getByRole('button', { name: /Create User/i }));
 
     await waitFor(() => {
       expect(api.post).toHaveBeenCalledWith(
-        '/students',
+        '/users',
         expect.objectContaining({
-          institutionId: 'inst-1',
-          departmentId: 'dept-1',
+          role: 'STUDENT',
+          loginId: '21CS099',
           registerNumber: '21CS099',
+          departmentId: 'dept-1',
+          password: 'StudentPass1',
+          confirmPassword: 'StudentPass1',
         })
       );
     });
   });
 
-  it('provides View, Edit, and Delete actions on Faculty, Parents, and UsersRoles pages', async () => {
+  it('supports Reset Password without Activate/Deactivate controls on StudentsPage', async () => {
+    vi.mocked(api.patch).mockResolvedValue({ data: { data: {} } });
+
+    renderWithProviders(<StudentsPage />);
+    await waitFor(() => expect(screen.getByText('Aarav Sharma')).toBeInTheDocument());
+
+    expect(screen.queryByRole('button', { name: /Deactivate Student/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Activate Student/i })).not.toBeInTheDocument();
+
+    // Reset student password
+    fireEvent.click(screen.getByRole('button', { name: /Reset Password/i }));
+    expect(screen.getByText('Reset Student Password')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/^New Password \*/i), { target: { value: 'NewStudent1' } });
+    fireEvent.change(screen.getByLabelText(/^Confirm New Password \*/i), { target: { value: 'NewStudent1' } });
+    fireEvent.click(screen.getByRole('button', { name: /Update Password/i }));
+
+    await waitFor(() => {
+      expect(api.patch).toHaveBeenCalledWith('/students/stu-1/reset-password', { newPassword: 'NewStudent1' });
+    });
+  });
+
+  it('provides View, Edit, Reset Password, and Delete actions on Faculty, Parents, and UsersRoles pages', async () => {
     const f = renderWithProviders(<FacultyPage />);
     await waitFor(() => expect(screen.getByText('Prof. Mehta')).toBeInTheDocument());
     expect(screen.getByRole('button', { name: /View Details/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Edit Faculty/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Reset Password/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Delete Faculty/i })).toBeInTheDocument();
     f.unmount();
 
@@ -285,13 +326,15 @@ describe('Admin Dashboard User & Department Management', () => {
     await waitFor(() => expect(screen.getByText('Ramesh Sharma')).toBeInTheDocument());
     expect(screen.getByRole('button', { name: /View Details/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Edit Parent/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Reset Password/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Delete Parent/i })).toBeInTheDocument();
     p.unmount();
 
     const u = renderWithProviders(<UsersRolesPage />);
     await waitFor(() => expect(screen.getByText('Security Officer')).toBeInTheDocument());
-    expect(screen.getByRole('button', { name: /View Details/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /View User/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Edit User/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Reset Password/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Delete User/i })).toBeInTheDocument();
     u.unmount();
   });

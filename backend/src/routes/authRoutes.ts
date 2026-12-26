@@ -6,13 +6,12 @@ import {
   changePasswordSchema,
   forgotPasswordSchema,
   loginSchema,
-  registerSchema,
   resetPasswordSchema,
 } from '../validators/authValidator';
 
 const router = Router();
 
-router.post('/register', validate(registerSchema), authController.register);
+router.post('/register', authController.register);
 router.post('/login', validate(loginSchema), authController.login);
 router.post('/refresh', authController.refresh);
 router.post('/logout', authController.logout);

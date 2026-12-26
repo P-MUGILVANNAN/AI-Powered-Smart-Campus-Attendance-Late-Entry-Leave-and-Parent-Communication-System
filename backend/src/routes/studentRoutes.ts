@@ -38,6 +38,8 @@ router.get('/:id', studentController.getStudentById);
 router.get('/:id/details', studentController.getStudentFullDetails);
 router.get('/:id/qr-id', studentController.getStudentQrCode);
 router.put('/:id', authorize('SUPER_ADMIN', 'COLLEGE_ADMIN'), studentController.updateStudent);
+router.patch('/:id/reset-password', authorize('SUPER_ADMIN', 'COLLEGE_ADMIN'), studentController.resetStudentPassword);
+router.patch('/:id/status', authorize('SUPER_ADMIN', 'COLLEGE_ADMIN'), studentController.updateStudentStatus);
 router.delete('/:id', authorize('SUPER_ADMIN', 'COLLEGE_ADMIN'), studentController.deleteStudent);
 
 export default router;

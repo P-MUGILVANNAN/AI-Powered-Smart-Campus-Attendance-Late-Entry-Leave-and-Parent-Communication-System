@@ -105,7 +105,11 @@ export async function loginUser(params: {
   const normalized = emailOrId.trim();
 
   const user = await User.findOne({
-    $or: [{ email: normalized.toLowerCase() }, { institutionalId: normalized }],
+    $or: [
+      { email: normalized.toLowerCase() },
+      { institutionalId: normalized },
+      { institutionalId: normalized.toUpperCase() },
+    ],
   }).select('+passwordHash');
 
   if (!user) {

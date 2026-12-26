@@ -1,9 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { MemoryRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { HomePage } from '../pages/public/HomePage';
 import { LoginPage } from '../pages/auth/LoginPage';
-import { RegisterPage } from '../pages/auth/RegisterPage';
 import { api } from '../services/api';
 
 vi.mock('../services/api', () => ({
@@ -11,6 +10,20 @@ vi.mock('../services/api', () => ({
     post: vi.fn(),
   },
 }));
+
+vi.mock('../store/authStore', () => {
+  const state = {
+    user: null,
+    accessToken: null,
+    refreshToken: null,
+    setAuth: vi.fn(),
+    setTokens: vi.fn(),
+    logout: vi.fn(),
+  };
+  return {
+    useAuthStore: (selector?: (s: typeof state) => unknown) => (selector ? selector(state) : state),
+  };
+});
 
 function LocationDisplay() {
   const location = useLocation();
@@ -24,8 +37,12 @@ function renderAuthFlow(initialEntry = '/') {
       <Routes>
         <Route path="/" element={<HomePage />} />
         <Route path="/login" element={<LoginPage />} />
-        <Route path="/register" element={<RegisterPage />} />
-        <Route path="/dashboard" element={<div>Dashboard</div>} />
+        <Route path="/register" element={<Navigate to="/login" replace />} />
+        <Route path="/student/dashboard" element={<div>Student Dashboard</div>} />
+        <Route path="/faculty/dashboard" element={<div>Faculty Dashboard</div>} />
+        <Route path="/security/dashboard" element={<div>Security Dashboard</div>} />
+        <Route path="/parent/dashboard" element={<div>Parent Dashboard</div>} />
+        <Route path="/admin/dashboard" element={<div>Admin Dashboard</div>} />
       </Routes>
     </MemoryRouter>
   );
@@ -37,31 +54,22 @@ describe('Authentication Pages & Navigation', () => {
     window.scrollTo = vi.fn();
   });
 
-  it('supports Home -> Sign In -> Register -> Sign In -> Home and Register -> Home navigation', () => {
+  it('supports Home -> Sign In -> Home navigation and disables public registration', () => {
     renderAuthFlow('/');
 
     // Home -> Sign In
     fireEvent.click(screen.getByRole('link', { name: /Access Portal/i }));
     expect(screen.getByTestId('auth-current-path')).toHaveTextContent('/login');
-
-    // Sign In -> Register
-    fireEvent.click(screen.getByRole('link', { name: /Create an Account/i }));
-    expect(screen.getByTestId('auth-current-path')).toHaveTextContent('/register');
-
-    // Register -> Sign In
-    fireEvent.click(screen.getByRole('link', { name: /Sign In/i }));
-    expect(screen.getByTestId('auth-current-path')).toHaveTextContent('/login');
+    expect(screen.queryByRole('link', { name: /Create an Account/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Register/i })).not.toBeInTheDocument();
 
     // Sign In -> Home
     fireEvent.click(screen.getByRole('link', { name: /Back to Home/i }));
     expect(screen.getByTestId('auth-current-path')).toHaveTextContent('/');
 
-    // Home -> Register -> Home
-    fireEvent.click(screen.getByRole('link', { name: /Access Portal/i }));
-    fireEvent.click(screen.getByRole('link', { name: /Create an Account/i }));
-    expect(screen.getByTestId('auth-current-path')).toHaveTextContent('/register');
-    fireEvent.click(screen.getByRole('link', { name: /Back to Home/i }));
-    expect(screen.getByTestId('auth-current-path')).toHaveTextContent('/');
+    // Visiting /register redirects to /login
+    renderAuthFlow('/register');
+    expect(screen.getAllByTestId('auth-current-path')[1]).toHaveTextContent('/login');
   });
 
   it('toggles password visibility on Sign In and handles incorrect password error', async () => {
@@ -89,60 +97,43 @@ describe('Authentication Pages & Navigation', () => {
     });
   });
 
-  it('prevents admin role selection and validates registration inputs client-side', () => {
-    renderAuthFlow('/register');
+  it.each([
+    ['STUDENT', '/student/dashboard'],
+    ['FACULTY', '/faculty/dashboard'],
+    ['SECURITY', '/security/dashboard'],
+    ['PARENT', '/parent/dashboard'],
+    ['COLLEGE_ADMIN', '/admin/dashboard'],
+  ])('redirects %s to %s after successful login', async (role, expectedPath) => {
+    renderAuthFlow('/login');
 
-    const roleSelect = screen.getByLabelText(/^Role$/i);
-    const options = Array.from(roleSelect.querySelectorAll('option')).map((o) => o.value);
-    expect(options).not.toContain('SUPER_ADMIN');
-    expect(options).not.toContain('COLLEGE_ADMIN');
-
-    // Weak password and mismatched confirmation
-    fireEvent.change(screen.getByLabelText(/Full Name/i), { target: { value: 'Aarav Sharma' } });
-    fireEvent.change(screen.getByLabelText(/Email Address/i), { target: { value: 'aarav@college.edu' } });
-    fireEvent.change(screen.getByLabelText(/Phone Number/i), { target: { value: '+91 9876543210' } });
-    fireEvent.change(screen.getByLabelText(/^Password$/i), { target: { value: 'weak' } });
-    fireEvent.change(screen.getByLabelText(/^Confirm Password$/i), { target: { value: 'different' } });
-
-    fireEvent.click(screen.getByRole('button', { name: /^Register$/i }));
-
-    expect(screen.getByText(/Password must be at least 8 characters/i)).toBeInTheDocument();
-    expect(screen.getByText(/Passwords do not match/i)).toBeInTheDocument();
-    expect(api.post).not.toHaveBeenCalled();
-  });
-
-  it('handles duplicate email error and successful registration redirect to Sign In', async () => {
-    renderAuthFlow('/register');
-
-    fireEvent.change(screen.getByLabelText(/Full Name/i), { target: { value: 'Aarav Sharma' } });
-    fireEvent.change(screen.getByLabelText(/Email Address/i), { target: { value: 'aarav@college.edu' } });
-    fireEvent.change(screen.getByLabelText(/Phone Number/i), { target: { value: '+91 9876543210' } });
-    fireEvent.change(screen.getByLabelText(/^Role$/i), { target: { value: 'STUDENT' } });
-    fireEvent.change(screen.getByLabelText(/^Password$/i), { target: { value: 'StrongPass1' } });
-    fireEvent.change(screen.getByLabelText(/^Confirm Password$/i), { target: { value: 'StrongPass1' } });
-
-    // Duplicate email response
-    vi.mocked(api.post).mockRejectedValueOnce({
-      response: { data: { message: 'An account with this email address already exists' } },
+    fireEvent.change(screen.getByLabelText(/Email or Institutional ID/i), {
+      target: { value: `${role.toLowerCase()}@campussync.example` },
     });
-    fireEvent.click(screen.getByRole('button', { name: /^Register$/i }));
-
-    await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent(
-        'An account with this email address already exists'
-      );
+    fireEvent.change(screen.getByLabelText(/^Password$/i), {
+      target: { value: 'ValidPass1!' },
     });
-    expect(screen.getByTestId('auth-current-path')).toHaveTextContent('/register');
 
-    // Successful registration -> redirects to /login
     vi.mocked(api.post).mockResolvedValueOnce({
-      data: { message: 'Registration successful. Please sign in.' },
+      data: {
+        data: {
+          accessToken: 'acc-1',
+          refreshToken: 'ref-1',
+          user: {
+            id: 'u-1',
+            fullName: 'Test User',
+            email: `${role.toLowerCase()}@campussync.example`,
+            role,
+            additionalRoles: [],
+            permissions: [],
+          },
+        },
+      },
     });
-    fireEvent.click(screen.getByRole('button', { name: /^Register$/i }));
+
+    fireEvent.click(screen.getByRole('button', { name: /^Sign In$/i }));
 
     await waitFor(() => {
-      expect(screen.getByTestId('auth-current-path')).toHaveTextContent('/login');
+      expect(screen.getByTestId('auth-current-path')).toHaveTextContent(expectedPath);
     });
-    expect(screen.getByRole('status')).toHaveTextContent('Registration successful. Please sign in.');
   });
 });

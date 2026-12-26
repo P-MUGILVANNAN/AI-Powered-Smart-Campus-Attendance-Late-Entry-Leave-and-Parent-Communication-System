@@ -144,7 +144,51 @@ export const updateFaculty = asyncHandler(async (req: Request, res: Response) =>
     { new: true, runValidators: true }
   );
   if (!faculty) throw ApiError.notFound('Faculty not found');
+  await User.findByIdAndUpdate(faculty.userId, {
+    ...(req.body.fullName ? { fullName: req.body.fullName } : {}),
+    ...(req.body.email ? { email: String(req.body.email).toLowerCase() } : {}),
+    ...(req.body.phone ? { phone: req.body.phone } : {}),
+  });
   return sendSuccess(res, faculty, 'Faculty updated');
+});
+
+export const resetFacultyPassword = asyncHandler(async (req: Request, res: Response) => {
+  const { newPassword, confirmPassword } = req.body;
+  if (!newPassword || String(newPassword).length < 8) {
+    throw ApiError.badRequest('New password must be at least 8 characters');
+  }
+  if (confirmPassword !== undefined && newPassword !== confirmPassword) {
+    throw ApiError.badRequest('Passwords do not match');
+  }
+
+  const filter: Record<string, unknown> = {
+    _id: req.params.id,
+    ...resolveInstitutionFilter(req),
+  };
+  const faculty = await Faculty.findOne(filter);
+  if (!faculty) throw ApiError.notFound('Faculty not found');
+
+  const passwordHash = await bcrypt.hash(String(newPassword), 10);
+  await User.findByIdAndUpdate(faculty.userId, {
+    $set: {
+      passwordHash,
+      mustChangePassword: false,
+      failedLoginAttempts: 0,
+      lockedUntil: undefined,
+    },
+  });
+
+  await AuditLog.create({
+    institutionId: faculty.institutionId,
+    actorId: req.user?.userId,
+    actorRole: req.user?.role,
+    action: 'RESET_FACULTY_PASSWORD',
+    resourceType: 'Faculty',
+    resourceId: faculty._id.toString(),
+    description: `Reset password for faculty ${faculty.fullName} (${faculty.employeeId})`,
+  });
+
+  return sendSuccess(res, null, 'Faculty password reset successfully');
 });
 
 export const deleteFaculty = asyncHandler(async (req: Request, res: Response) => {

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Eye, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Eye, EyeOff, KeyRound, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
 import { DashboardLayout } from '../../components/layout/DashboardLayout';
 import { DataTable, Column } from '../../components/ui/DataTable';
 import { Modal } from '../../components/ui/Modal';
@@ -8,6 +8,7 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { StatusBadge } from '../../components/ui/StatusBadge';
 import { api } from '../../services/api';
 import { useToastStore } from '../../components/ui/Toast';
+import { AdminAddUserModal } from '../../components/users/AdminAddUserModal';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_REGEX = /^[+\d\s()-]{7,20}$/;
@@ -29,8 +30,8 @@ export function FacultyPage() {
   const [limit, setLimit] = useState(10);
   const [search, setSearch] = useState('');
   const [deptFilter, setDeptFilter] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
 
+  const [addOpen, setAddOpen] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<Record<string, any>>(INITIAL_FACULTY_FORM);
@@ -38,6 +39,11 @@ export function FacultyPage() {
 
   const [viewFaculty, setViewFaculty] = useState<any | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
+
+  const [resetTarget, setResetTarget] = useState<any | null>(null);
+  const [resetForm, setResetForm] = useState({ newPassword: '', confirmPassword: '' });
+  const [resetError, setResetError] = useState('');
+  const [showResetPassword, setShowResetPassword] = useState(false);
 
   const [assignOpen, setAssignOpen] = useState(false);
   const [assignType, setAssignType] = useState<'subject' | 'advisor'>('subject');
@@ -47,14 +53,13 @@ export function FacultyPage() {
   const addToast = useToastStore((s) => s.addToast);
 
   const { data, isLoading } = useQuery({
-    queryKey: ['faculty', page, limit, search, deptFilter, statusFilter],
+    queryKey: ['faculty', page, limit, search, deptFilter],
     queryFn: async () => {
       const qs = new URLSearchParams({
         page: String(page),
         limit: String(limit),
         ...(search ? { search } : {}),
         ...(deptFilter ? { departmentId: deptFilter } : {}),
-        ...(statusFilter ? { employmentStatus: statusFilter } : {}),
       });
       return (await api.get(`/faculty?${qs}`)).data;
     },
@@ -94,6 +99,22 @@ export function FacultyPage() {
     onError: (err: any) => {
       const msg = err?.response?.data?.message || 'Failed to save faculty';
       setFormError(msg);
+      addToast('error', msg);
+    },
+  });
+
+  const resetPassword = useMutation({
+    mutationFn: async ({ id, newPassword, confirmPassword }: { id: string; newPassword: string; confirmPassword: string }) =>
+      api.patch(`/faculty/${id}/reset-password`, { newPassword, confirmPassword }),
+    onSuccess: () => {
+      addToast('success', 'Faculty password reset successfully');
+      setResetTarget(null);
+      setResetForm({ newPassword: '', confirmPassword: '' });
+      setResetError('');
+    },
+    onError: (err: any) => {
+      const msg = err?.response?.data?.message || 'Failed to reset password';
+      setResetError(msg);
       addToast('error', msg);
     },
   });
@@ -166,9 +187,9 @@ export function FacultyPage() {
     { key: 'fullName', header: 'Name', render: (r) => <span className="font-medium">{r.fullName}</span> },
     { key: 'departmentId', header: 'Department', sortValue: (r) => r.departmentId?.code || '', render: (r) => r.departmentId?.code || '-' },
     { key: 'designation', header: 'Designation' },
+    { key: 'subject', header: 'Subject', render: (r) => r.subject || '-' },
     { key: 'email', header: 'Email' },
     { key: 'isClassAdvisor', header: 'Advisor', render: (r) => (r.isClassAdvisor ? <StatusBadge status="ACTIVE" /> : '-') },
-    { key: 'employmentStatus', header: 'Status', render: (r) => <StatusBadge status={r.employmentStatus} /> },
     {
       key: 'actions',
       header: 'Actions',
@@ -191,6 +212,19 @@ export function FacultyPage() {
             aria-label="Edit Faculty"
           >
             <Pencil className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setResetTarget(r);
+              setResetForm({ newPassword: '', confirmPassword: '' });
+              setResetError('');
+            }}
+            className="p-1.5 rounded-lg text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40"
+            title="Reset Password"
+            aria-label="Reset Password"
+          >
+            <KeyRound className="w-4 h-4" />
           </button>
           <button
             type="button"
@@ -234,7 +268,7 @@ export function FacultyPage() {
             </button>
             <button
               type="button"
-              onClick={openAddModal}
+              onClick={() => setAddOpen(true)}
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold shadow-sm"
             >
               <Plus className="w-4 h-4" /> Add Faculty
@@ -260,15 +294,6 @@ export function FacultyPage() {
               >
                 <option value="">All Departments</option>
                 {(depts || []).map((d: any) => <option key={d._id} value={d._id}>{d.name}</option>)}
-              </select>
-              <select
-                value={statusFilter}
-                onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}
-                className="px-3 py-2 text-xs font-medium rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-900"
-              >
-                <option value="">All Statuses</option>
-                <option value="active">Active</option>
-                <option value="inactive">Inactive</option>
               </select>
             </div>
           }
@@ -323,11 +348,8 @@ export function FacultyPage() {
                 <input required placeholder="Assistant Professor" value={form.designation || ''} onChange={(e) => setForm({ ...form, designation: e.target.value })} className={inputClass} />
               </div>
               <div>
-                <label className="block text-xs font-semibold mb-1.5">Status</label>
-                <select value={form.employmentStatus || 'active'} onChange={(e) => setForm({ ...form, employmentStatus: e.target.value })} className={inputClass}>
-                  <option value="active">Active</option>
-                  <option value="inactive">Inactive</option>
-                </select>
+                <label className="block text-xs font-semibold mb-1.5">Subject</label>
+                <input placeholder="e.g. Data Structures" value={form.subject || ''} onChange={(e) => setForm({ ...form, subject: e.target.value })} className={inputClass} />
               </div>
               <div className="flex flex-col justify-center gap-2 pt-4">
                 <label className="flex items-center gap-2 text-xs font-medium">
@@ -373,7 +395,7 @@ export function FacultyPage() {
                 <div><p className="text-xs text-[#64748B]">Email</p><p className="font-medium">{viewFaculty.email}</p></div>
                 <div><p className="text-xs text-[#64748B]">Phone</p><p className="font-medium">{viewFaculty.phone || '-'}</p></div>
                 <div><p className="text-xs text-[#64748B]">Roles</p><p className="font-medium">{[viewFaculty.isHod ? 'HOD' : null, viewFaculty.isClassAdvisor ? 'Class Advisor' : null, 'Faculty'].filter(Boolean).join(', ')}</p></div>
-                <div><p className="text-xs text-[#64748B]">Status</p><div className="mt-1"><StatusBadge status={viewFaculty.employmentStatus} /></div></div>
+                <div><p className="text-xs text-[#64748B]">Subject</p><p className="font-medium">{viewFaculty.subject || '-'}</p></div>
               </div>
               <div className="flex justify-end pt-3 border-t border-[#E2E8F0]">
                 <button type="button" onClick={() => setViewFaculty(null)} className="px-4 py-2 rounded-lg bg-[#0F172A] text-white text-sm font-semibold">
@@ -382,6 +404,87 @@ export function FacultyPage() {
               </div>
             </div>
           )}
+        </Modal>
+
+        <AdminAddUserModal open={addOpen} onClose={() => setAddOpen(false)} defaultRole="FACULTY" />
+
+        {/* Reset Faculty Password Modal */}
+        <Modal
+          open={Boolean(resetTarget)}
+          onClose={() => { setResetTarget(null); setResetError(''); }}
+          title="Reset Faculty Password"
+          maxWidth="max-w-md"
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              setResetError('');
+              if (resetForm.newPassword.length < 8) {
+                setResetError('Password must be at least 8 characters.');
+                return;
+              }
+              if (resetForm.newPassword !== resetForm.confirmPassword) {
+                setResetError('Passwords do not match.');
+                return;
+              }
+              resetPassword.mutate({
+                id: resetTarget._id,
+                newPassword: resetForm.newPassword,
+                confirmPassword: resetForm.confirmPassword,
+              });
+            }}
+            noValidate
+            className="space-y-4"
+          >
+            {resetError && (
+              <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-[#DC2626]">
+                {resetError}
+              </div>
+            )}
+            <p className="text-xs text-[#64748B]">
+              Set a new password for <span className="font-semibold text-[#0F172A]">{resetTarget?.fullName}</span> ({resetTarget?.employeeId}).
+            </p>
+            <div>
+              <label className="block text-xs font-semibold mb-1.5">New Password (min 8 chars) *</label>
+              <div className="relative">
+                <input
+                  required
+                  type={showResetPassword ? 'text' : 'password'}
+                  value={resetForm.newPassword}
+                  onChange={(e) => setResetForm({ ...resetForm, newPassword: e.target.value })}
+                  placeholder="Enter new password"
+                  className={`${inputClass} pr-10`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowResetPassword((p) => !p)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#64748B]"
+                >
+                  {showResetPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1.5">Confirm New Password *</label>
+              <input
+                required
+                type={showResetPassword ? 'text' : 'password'}
+                value={resetForm.confirmPassword}
+                onChange={(e) => setResetForm({ ...resetForm, confirmPassword: e.target.value })}
+                placeholder="Re-enter new password"
+                className={inputClass}
+              />
+            </div>
+            <div className="flex justify-end gap-3 pt-3 border-t border-[#E2E8F0]">
+              <button type="button" onClick={() => setResetTarget(null)} className="px-4 py-2 rounded-lg border border-[#E2E8F0] text-sm font-medium text-[#475569]">
+                Cancel
+              </button>
+              <button type="submit" disabled={resetPassword.isPending} className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold disabled:opacity-60">
+                {resetPassword.isPending && <Loader2 className="w-4 h-4 animate-spin" />}
+                Reset Password
+              </button>
+            </div>
+          </form>
         </Modal>
 
         {/* Delete Faculty Confirmation */}

@@ -31,7 +31,7 @@ import {
 } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
 import { useThemeStore } from '../../store/themeStore';
-import { RoleName } from '../../types';
+import { getDashboardPathForRole, RoleName } from '../../types';
 import { api } from '../../services/api';
 import { CampusAssistantWidget } from '../ai/CampusAssistantWidget';
 import { io } from 'socket.io-client';
@@ -42,6 +42,7 @@ interface NavItem {
   to: string;
   icon: typeof LayoutDashboard;
   roles: RoleName[];
+  section?: string;
 }
 
 const NAV_ITEMS: NavItem[] = [
@@ -58,28 +59,39 @@ const NAV_ITEMS: NavItem[] = [
     roles: ['SUPER_ADMIN', 'COLLEGE_ADMIN'],
   },
   {
-    label: 'Students',
-    to: '/students',
-    icon: GraduationCap,
-    roles: ['SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD', 'FACULTY', 'CLASS_ADVISOR'],
-  },
-  {
-    label: 'Faculty',
-    to: '/faculty',
-    icon: Users,
-    roles: ['SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD'],
-  },
-  {
-    label: 'Parents',
-    to: '/parents',
-    icon: Users,
-    roles: ['SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD', 'CLASS_ADVISOR'],
-  },
-  {
-    label: 'Users & Roles',
+    label: 'All Users',
     to: '/users-roles',
     icon: ShieldCheck,
     roles: ['SUPER_ADMIN', 'COLLEGE_ADMIN'],
+    section: 'User Management',
+  },
+  {
+    label: 'Student Management',
+    to: '/students',
+    icon: GraduationCap,
+    roles: ['SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD', 'FACULTY', 'CLASS_ADVISOR'],
+    section: 'User Management',
+  },
+  {
+    label: 'Faculty Management',
+    to: '/faculty',
+    icon: Users,
+    roles: ['SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD'],
+    section: 'User Management',
+  },
+  {
+    label: 'Security Management',
+    to: '/security',
+    icon: ShieldAlert,
+    roles: ['SUPER_ADMIN', 'COLLEGE_ADMIN'],
+    section: 'User Management',
+  },
+  {
+    label: 'Parent Management',
+    to: '/parents',
+    icon: Users,
+    roles: ['SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD', 'CLASS_ADVISOR'],
+    section: 'User Management',
   },
   {
     label: 'Timetable',
@@ -303,26 +315,36 @@ function DashboardLayoutInner({ children }: { children?: ReactNode }) {
         aria-label={isDesktop ? 'Sidebar navigation' : 'Mobile sidebar navigation'}
         className="flex-1 overflow-y-auto p-3 space-y-1 scrollbar-hide"
       >
-        {allowedNav.map((item) => {
+        {allowedNav.map((item, idx) => {
           const Icon = item.icon;
+          const resolvedTo = item.to === '/dashboard' ? getDashboardPathForRole(user?.role) : item.to;
           const active =
-            location.pathname === item.to ||
-            (item.to !== '/dashboard' && location.pathname.startsWith(item.to));
+            item.to === '/dashboard'
+              ? location.pathname === resolvedTo || location.pathname === '/dashboard'
+              : location.pathname === item.to || location.pathname.startsWith(item.to);
+          const prevSection = idx > 0 ? allowedNav[idx - 1].section : undefined;
+          const showSectionHeader = !collapsed && item.section && item.section !== prevSection;
           return (
-            <Link
-              key={item.to}
-              to={item.to}
-              onClick={() => setMobileOpen(false)}
-              title={collapsed ? item.label : undefined}
-              className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
-                active
-                  ? 'bg-[#2563EB] text-white shadow-sm'
-                  : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
-              }`}
-            >
-              <Icon className="w-4 h-4 shrink-0" />
-              {!collapsed && <span className="truncate">{item.label}</span>}
-            </Link>
+            <div key={item.to}>
+              {showSectionHeader && (
+                <p className="px-3 pt-3 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  {item.section}
+                </p>
+              )}
+              <Link
+                to={resolvedTo}
+                onClick={() => setMobileOpen(false)}
+                title={collapsed ? item.label : undefined}
+                className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+                  active
+                    ? 'bg-[#2563EB] text-white shadow-sm'
+                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                {!collapsed && <span className="truncate">{item.label}</span>}
+              </Link>
+            </div>
           );
         })}
       </nav>

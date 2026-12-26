@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Eye, Link2, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Eye, EyeOff, KeyRound, Link2, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
 import { DashboardLayout } from '../../components/layout/DashboardLayout';
 import { DataTable, Column } from '../../components/ui/DataTable';
 import { Modal } from '../../components/ui/Modal';
@@ -9,6 +9,7 @@ import { StatusBadge } from '../../components/ui/StatusBadge';
 import { api } from '../../services/api';
 import { useToastStore } from '../../components/ui/Toast';
 import { useAuthStore } from '../../store/authStore';
+import { AdminAddUserModal } from '../../components/users/AdminAddUserModal';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_REGEX = /^[+\d\s()-]{7,20}$/;
@@ -30,6 +31,7 @@ export function ParentsPage() {
   const [limit, setLimit] = useState(10);
   const [search, setSearch] = useState('');
 
+  const [addOpen, setAddOpen] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<Record<string, any>>(INITIAL_PARENT_FORM);
@@ -39,6 +41,11 @@ export function ParentsPage() {
   const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
   const [linkOpen, setLinkOpen] = useState(false);
   const [linkForm, setLinkForm] = useState<Record<string, any>>({ relationship: 'Father' });
+
+  const [resetTarget, setResetTarget] = useState<any | null>(null);
+  const [resetForm, setResetForm] = useState({ newPassword: '', confirmPassword: '' });
+  const [resetError, setResetError] = useState('');
+  const [showResetPassword, setShowResetPassword] = useState(false);
 
   const qc = useQueryClient();
   const addToast = useToastStore((s) => s.addToast);
@@ -77,6 +84,22 @@ export function ParentsPage() {
     onError: (err: any) => {
       const msg = err?.response?.data?.message || 'Failed to save parent';
       setFormError(msg);
+      addToast('error', msg);
+    },
+  });
+
+  const resetPassword = useMutation({
+    mutationFn: async ({ id, newPassword, confirmPassword }: { id: string; newPassword: string; confirmPassword: string }) =>
+      api.patch(`/parents/${id}/reset-password`, { newPassword, confirmPassword }),
+    onSuccess: () => {
+      addToast('success', 'Parent password reset successfully');
+      setResetTarget(null);
+      setResetForm({ newPassword: '', confirmPassword: '' });
+      setResetError('');
+    },
+    onError: (err: any) => {
+      const msg = err?.response?.data?.message || 'Failed to reset password';
+      setResetError(msg);
       addToast('error', msg);
     },
   });
@@ -158,7 +181,6 @@ export function ParentsPage() {
     { key: 'email', header: 'Email' },
     { key: 'mobileNumber', header: 'Mobile' },
     { key: 'preferredChannel', header: 'Channel' },
-    { key: 'status', header: 'Status', render: (r) => <StatusBadge status={r.status || 'active'} /> },
     {
       key: 'actions',
       header: 'Actions',
@@ -181,6 +203,19 @@ export function ParentsPage() {
             aria-label="Edit Parent"
           >
             <Pencil className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setResetTarget(r);
+              setResetForm({ newPassword: '', confirmPassword: '' });
+              setResetError('');
+            }}
+            className="p-1.5 rounded-lg text-amber-600 hover:bg-amber-50"
+            title="Reset Password"
+            aria-label="Reset Password"
+          >
+            <KeyRound className="w-4 h-4" />
           </button>
           <button
             type="button"
@@ -220,7 +255,7 @@ export function ParentsPage() {
           </div>
           <button
             type="button"
-            onClick={openAddModal}
+            onClick={() => setAddOpen(true)}
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold shadow-sm"
           >
             <Plus className="w-4 h-4" /> Add Parent
@@ -308,7 +343,6 @@ export function ParentsPage() {
                 <div><p className="text-xs text-[#64748B]">Email</p><p className="font-medium">{viewParent.email}</p></div>
                 <div><p className="text-xs text-[#64748B]">Mobile Number</p><p className="font-medium">{viewParent.mobileNumber}</p></div>
                 <div><p className="text-xs text-[#64748B]">Preferred Channel</p><p className="font-medium">{viewParent.preferredChannel || 'in_app'}</p></div>
-                <div><p className="text-xs text-[#64748B]">Status</p><div className="mt-1"><StatusBadge status={viewParent.status || 'active'} /></div></div>
               </div>
               <div className="flex justify-end pt-3 border-t border-[#E2E8F0]">
                 <button type="button" onClick={() => setViewParent(null)} className="px-4 py-2 rounded-lg bg-[#0F172A] text-white text-sm font-semibold">
@@ -317,6 +351,87 @@ export function ParentsPage() {
               </div>
             </div>
           )}
+        </Modal>
+
+        <AdminAddUserModal open={addOpen} onClose={() => setAddOpen(false)} defaultRole="PARENT" />
+
+        {/* Reset Parent Password Modal */}
+        <Modal
+          open={Boolean(resetTarget)}
+          onClose={() => { setResetTarget(null); setResetError(''); }}
+          title="Reset Parent Password"
+          maxWidth="max-w-md"
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              setResetError('');
+              if (resetForm.newPassword.length < 8) {
+                setResetError('Password must be at least 8 characters.');
+                return;
+              }
+              if (resetForm.newPassword !== resetForm.confirmPassword) {
+                setResetError('Passwords do not match.');
+                return;
+              }
+              resetPassword.mutate({
+                id: resetTarget._id,
+                newPassword: resetForm.newPassword,
+                confirmPassword: resetForm.confirmPassword,
+              });
+            }}
+            noValidate
+            className="space-y-4"
+          >
+            {resetError && (
+              <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-[#DC2626]">
+                {resetError}
+              </div>
+            )}
+            <p className="text-xs text-[#64748B]">
+              Set a new password for <span className="font-semibold text-[#0F172A]">{resetTarget?.fullName}</span> ({resetTarget?.email}).
+            </p>
+            <div>
+              <label className="block text-xs font-semibold mb-1.5">New Password (min 8 chars) *</label>
+              <div className="relative">
+                <input
+                  required
+                  type={showResetPassword ? 'text' : 'password'}
+                  value={resetForm.newPassword}
+                  onChange={(e) => setResetForm({ ...resetForm, newPassword: e.target.value })}
+                  placeholder="Enter new password"
+                  className={`${inputClass} pr-10`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowResetPassword((p) => !p)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#64748B]"
+                >
+                  {showResetPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1.5">Confirm New Password *</label>
+              <input
+                required
+                type={showResetPassword ? 'text' : 'password'}
+                value={resetForm.confirmPassword}
+                onChange={(e) => setResetForm({ ...resetForm, confirmPassword: e.target.value })}
+                placeholder="Re-enter new password"
+                className={inputClass}
+              />
+            </div>
+            <div className="flex justify-end gap-3 pt-3 border-t border-[#E2E8F0]">
+              <button type="button" onClick={() => setResetTarget(null)} className="px-4 py-2 rounded-lg border border-[#E2E8F0] text-sm font-medium text-[#475569]">
+                Cancel
+              </button>
+              <button type="submit" disabled={resetPassword.isPending} className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold disabled:opacity-60">
+                {resetPassword.isPending && <Loader2 className="w-4 h-4 animate-spin" />}
+                Reset Password
+              </button>
+            </div>
+          </form>
         </Modal>
 
         {/* Delete Parent Confirmation */}

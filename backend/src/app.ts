@@ -31,6 +31,7 @@ import {
 import studentRoutes from './routes/studentRoutes';
 import facultyRoutes from './routes/facultyRoutes';
 import parentRoutes from './routes/parentRoutes';
+import securityRoutes from './routes/securityRoutes';
 import timetableRoutes from './routes/timetableRoutes';
 import attendanceRoutes from './routes/attendanceRoutes';
 import qrAttendanceRoutes from './routes/qrAttendanceRoutes';
@@ -128,6 +129,7 @@ export function createApp() {
   app.use('/api/v1/students', studentRoutes);
   app.use('/api/v1/faculty', facultyRoutes);
   app.use('/api/v1/parents', parentRoutes);
+  app.use('/api/v1/security', securityRoutes);
   app.use('/api/v1/timetables', timetableRoutes);
   app.use('/api/v1/attendance', attendanceRoutes);
   app.use('/api/v1/qr-attendance', qrAttendanceRoutes);

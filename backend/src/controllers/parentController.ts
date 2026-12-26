@@ -176,3 +176,32 @@ export const getMyChildren = asyncHandler(async (req: Request, res: Response) =>
 
   return sendSuccess(res, links, 'Linked children retrieved');
 });
+
+export const resetParentPassword = asyncHandler(async (req: Request, res: Response) => {
+  const { newPassword, confirmPassword } = req.body;
+  if (!newPassword || String(newPassword).length < 8) {
+    throw ApiError.badRequest('New password must be at least 8 characters');
+  }
+  if (confirmPassword !== undefined && newPassword !== confirmPassword) {
+    throw ApiError.badRequest('Passwords do not match');
+  }
+
+  const filter: Record<string, unknown> = {
+    _id: req.params.id,
+    ...resolveInstitutionFilter(req),
+  };
+  const parent = await Parent.findOne(filter);
+  if (!parent) throw ApiError.notFound('Parent not found');
+
+  const passwordHash = await bcrypt.hash(String(newPassword), 10);
+  await User.findByIdAndUpdate(parent.userId, {
+    $set: {
+      passwordHash,
+      mustChangePassword: false,
+      failedLoginAttempts: 0,
+      lockedUntil: undefined,
+    },
+  });
+
+  return sendSuccess(res, null, 'Parent password reset successfully');
+});

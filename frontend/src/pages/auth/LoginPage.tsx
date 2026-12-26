@@ -4,6 +4,7 @@ import { Activity, AlertCircle, ArrowLeft, CheckCircle2, Eye, EyeOff, Loader2, L
 import { api } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import { useToastStore } from '../../components/ui/Toast';
+import { getDashboardPathForRole } from '../../types';
 
 const DEMO_ACCOUNTS = [
   { label: 'Super Admin', email: 'superadmin@campussync.example' },
@@ -50,7 +51,7 @@ export function LoginPage() {
       const { user, accessToken, refreshToken } = res.data.data;
       setAuth(user, accessToken, refreshToken);
       addToast('success', `Welcome back, ${user.fullName}`);
-      navigate('/dashboard');
+      navigate(getDashboardPathForRole(user.role));
     } catch (err: unknown) {
       const axiosErr = err as {
         response?: { data?: { message?: string } };
@@ -192,13 +193,6 @@ export function LoginPage() {
                 )}
               </button>
             </form>
-
-            <p className="mt-5 text-center text-xs text-[#64748B]">
-              New User?{' '}
-              <Link to="/register" className="font-semibold text-[#2563EB] hover:underline">
-                Create an Account
-              </Link>
-            </p>
 
             {import.meta.env.DEV && (
               <div className="mt-6 pt-5 border-t border-[#E2E8F0] dark:border-slate-800">
