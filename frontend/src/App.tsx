@@ -188,7 +188,14 @@ export function App() {
             <Route path="/leaves" element={<LeavesPage />} />
             <Route path="/gate-passes" element={<GatePassesPage />} />
             <Route path="/counselling" element={<CounsellingPage />} />
-            <Route path="/ai-insights" element={<AiInsightsPage />} />
+            <Route
+              path="/ai-insights"
+              element={
+                <RoleRoute roles={['SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD', 'CLASS_ADVISOR', 'STUDENT']}>
+                  <AiInsightsPage />
+                </RoleRoute>
+              }
+            />
             <Route path="/communication" element={<CommunicationPage />} />
             <Route
               path="/reports"
