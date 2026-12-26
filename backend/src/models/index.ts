@@ -18,6 +18,7 @@ export * from './Classroom';
 export * from './Student';
 export * from './Parent';
 export * from './ParentStudentLink';
+export * from './Security';
 export * from './Faculty';
 export * from './FacultyAssignment';
 export * from './ClassAdvisorAssignment';

@@ -3,7 +3,7 @@ import { asyncHandler } from '../utils/asyncHandler';
 import { sendSuccess } from '../utils/ApiResponse';
 import { ApiError } from '../utils/ApiError';
 import * as authService from '../services/authService';
-import { LoginHistory, User, Student, Faculty, Parent } from '../models';
+import { LoginHistory, User, Student, Faculty, Parent, Security } from '../models';
 import { env } from '../config/env';
 
 const REFRESH_COOKIE_NAME = 'campussync_refresh';
@@ -17,6 +17,12 @@ function setRefreshCookie(res: Response, token: string): void {
     path: '/api/v1/auth',
   });
 }
+
+export const register = asyncHandler(async (_req: Request, _res: Response) => {
+  throw ApiError.forbidden(
+    'Public registration is disabled. User accounts are created by the campus administrator.'
+  );
+});
 
 export const login = asyncHandler(async (req: Request, res: Response) => {
   const { emailOrId, password } = req.body;
@@ -85,6 +91,8 @@ export const me = asyncHandler(async (req: Request, res: Response) => {
       .lean();
   } else if (user.role === 'PARENT') {
     profile = await Parent.findOne({ userId: user._id }).lean();
+  } else if (user.role === 'SECURITY') {
+    profile = await Security.findOne({ userId: user._id }).lean();
   }
 
   return sendSuccess(res, { user, profile }, 'Profile retrieved');

@@ -11,6 +11,7 @@ export interface IFaculty extends Document {
   phone: string;
   departmentId: Types.ObjectId;
   designation: string;
+  subject?: string;
   qualification?: string;
   joiningDate?: Date;
   isClassAdvisor: boolean;
@@ -32,6 +33,7 @@ const facultySchema = new Schema<IFaculty>(
     phone: { type: String, required: true, trim: true },
     departmentId: { type: Schema.Types.ObjectId, ref: 'Department', required: true, index: true },
     designation: { type: String, required: true, trim: true },
+    subject: { type: String, trim: true },
     qualification: { type: String, trim: true },
     joiningDate: { type: Date },
     isClassAdvisor: { type: Boolean, default: false },

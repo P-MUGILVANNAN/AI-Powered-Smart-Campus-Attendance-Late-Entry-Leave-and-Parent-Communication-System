@@ -7,12 +7,12 @@ router.use(authenticate);
 
 router.get(
   '/:type',
-  authorize('SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD', 'FACULTY', 'CLASS_ADVISOR', 'SECURITY', 'PARENT'),
+  authorize('SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD', 'CLASS_ADVISOR'),
   reportController.getReportData
 );
 router.get(
   '/:type/export',
-  authorize('SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD', 'FACULTY', 'CLASS_ADVISOR', 'SECURITY', 'PARENT'),
+  authorize('SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD', 'CLASS_ADVISOR'),
   reportController.exportReport
 );
 

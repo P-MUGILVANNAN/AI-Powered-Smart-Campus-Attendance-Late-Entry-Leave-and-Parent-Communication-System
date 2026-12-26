@@ -1,7 +1,7 @@
 import { NextFunction, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
 import { env } from '../config/env';
-import { RoleName, User } from '../models';
+import { Department, Institution, RoleName, Student, User } from '../models';
 import { ApiError } from '../utils/ApiError';
 
 export interface AuthPayload {
@@ -106,7 +106,76 @@ export function resolveInstitutionFilter(req: Request): Record<string, unknown> 
     return queryInst ? { institutionId: queryInst } : {};
   }
   if (!req.user.institutionId) {
-    throw ApiError.forbidden('No institution assigned to user');
+    throw ApiError.forbidden('No institution is assigned to your account. Please contact an administrator.');
   }
   return { institutionId: req.user.institutionId };
+}
+
+/**
+ * Resolves the authoritative institutionId for write operations.
+ * - Non-SUPER_ADMIN users are strictly scoped to their own assigned institutionId.
+ * - SUPER_ADMIN can supply req.body.institutionId, or have it inferred from a selected departmentId/studentId.
+ * - Validates that any provided departmentId belongs to the resolved institutionId.
+ */
+export async function resolveWriteInstitutionId(
+  req: Request,
+  options?: { departmentId?: string; studentId?: string }
+): Promise<string> {
+  if (!req.user) {
+    throw ApiError.unauthorized('Authentication required');
+  }
+
+  let institutionId: string | undefined;
+
+  if (req.user.role === 'SUPER_ADMIN') {
+    institutionId =
+      (typeof req.body?.institutionId === 'string' && req.body.institutionId.trim()) ||
+      req.user.institutionId;
+
+    if (!institutionId && options?.departmentId) {
+      const dept = await Department.findById(options.departmentId).select('institutionId').lean();
+      if (!dept) {
+        throw ApiError.badRequest('Selected department does not exist');
+      }
+      institutionId = dept.institutionId.toString();
+    }
+
+    if (!institutionId && options?.studentId) {
+      const stu = await Student.findById(options.studentId).select('institutionId').lean();
+      if (!stu) {
+        throw ApiError.badRequest('Selected student does not exist');
+      }
+      institutionId = stu.institutionId.toString();
+    }
+
+    if (!institutionId) {
+      const defaultInst = await Institution.findOne({ status: 'active' }).select('_id').lean();
+      if (defaultInst) {
+        institutionId = defaultInst._id.toString();
+      }
+    }
+
+    if (!institutionId) {
+      throw ApiError.badRequest('Institution is required. Please select an institution or department.');
+    }
+  } else {
+    if (!req.user.institutionId) {
+      throw ApiError.forbidden(
+        'No institution is assigned to your account. Please contact a Super Admin to assign an institution.'
+      );
+    }
+    institutionId = req.user.institutionId;
+  }
+
+  if (options?.departmentId) {
+    const dept = await Department.findById(options.departmentId).select('institutionId').lean();
+    if (!dept) {
+      throw ApiError.badRequest('Selected department does not exist');
+    }
+    if (dept.institutionId.toString() !== institutionId.toString()) {
+      throw ApiError.forbidden('Selected department does not belong to your institution');
+    }
+  }
+
+  return institutionId;
 }

@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs';
 import { asyncHandler } from '../utils/asyncHandler';
 import { buildPagination, parsePaginationQuery, sendSuccess } from '../utils/ApiResponse';
 import { ApiError } from '../utils/ApiError';
-import { resolveInstitutionFilter } from '../middleware/auth';
+import { resolveInstitutionFilter, resolveWriteInstitutionId } from '../middleware/auth';
 import {
   AuditLog,
   ClassAdvisorAssignment,
@@ -65,10 +65,6 @@ export const getFacultyById = asyncHandler(async (req: Request, res: Response) =
 });
 
 export const createFaculty = asyncHandler(async (req: Request, res: Response) => {
-  const institutionId =
-    req.user?.role === 'SUPER_ADMIN' ? req.body.institutionId : req.user?.institutionId;
-  if (!institutionId) throw ApiError.badRequest('institutionId is required');
-
   const {
     employeeId,
     fullName,
@@ -82,6 +78,8 @@ export const createFaculty = asyncHandler(async (req: Request, res: Response) =>
     isHod,
     password,
   } = req.body;
+
+  const institutionId = await resolveWriteInstitutionId(req, { departmentId });
 
   const existing = await User.findOne({ email: email.toLowerCase() });
   if (existing) throw ApiError.conflict('User with this email already exists');
@@ -146,7 +144,79 @@ export const updateFaculty = asyncHandler(async (req: Request, res: Response) =>
     { new: true, runValidators: true }
   );
   if (!faculty) throw ApiError.notFound('Faculty not found');
+  await User.findByIdAndUpdate(faculty.userId, {
+    ...(req.body.fullName ? { fullName: req.body.fullName } : {}),
+    ...(req.body.email ? { email: String(req.body.email).toLowerCase() } : {}),
+    ...(req.body.phone ? { phone: req.body.phone } : {}),
+  });
   return sendSuccess(res, faculty, 'Faculty updated');
+});
+
+export const resetFacultyPassword = asyncHandler(async (req: Request, res: Response) => {
+  const { newPassword, confirmPassword } = req.body;
+  if (!newPassword || String(newPassword).length < 8) {
+    throw ApiError.badRequest('New password must be at least 8 characters');
+  }
+  if (confirmPassword !== undefined && newPassword !== confirmPassword) {
+    throw ApiError.badRequest('Passwords do not match');
+  }
+
+  const filter: Record<string, unknown> = {
+    _id: req.params.id,
+    ...resolveInstitutionFilter(req),
+  };
+  const faculty = await Faculty.findOne(filter);
+  if (!faculty) throw ApiError.notFound('Faculty not found');
+
+  const passwordHash = await bcrypt.hash(String(newPassword), 10);
+  await User.findByIdAndUpdate(faculty.userId, {
+    $set: {
+      passwordHash,
+      mustChangePassword: false,
+      failedLoginAttempts: 0,
+      lockedUntil: undefined,
+    },
+  });
+
+  await AuditLog.create({
+    institutionId: faculty.institutionId,
+    actorId: req.user?.userId,
+    actorRole: req.user?.role,
+    action: 'RESET_FACULTY_PASSWORD',
+    resourceType: 'Faculty',
+    resourceId: faculty._id.toString(),
+    description: `Reset password for faculty ${faculty.fullName} (${faculty.employeeId})`,
+  });
+
+  return sendSuccess(res, null, 'Faculty password reset successfully');
+});
+
+export const deleteFaculty = asyncHandler(async (req: Request, res: Response) => {
+  const filter: Record<string, unknown> = {
+    _id: req.params.id,
+    ...resolveInstitutionFilter(req),
+  };
+  const faculty = await Faculty.findOne(filter);
+  if (!faculty) throw ApiError.notFound('Faculty not found');
+
+  await Promise.all([
+    FacultyAssignment.deleteMany({ facultyId: faculty._id }),
+    ClassAdvisorAssignment.deleteMany({ facultyId: faculty._id }),
+    User.findByIdAndDelete(faculty.userId),
+    Faculty.findByIdAndDelete(faculty._id),
+  ]);
+
+  await AuditLog.create({
+    institutionId: faculty.institutionId,
+    actorId: req.user?.userId,
+    actorRole: req.user?.role,
+    action: 'DELETE_FACULTY',
+    resourceType: 'Faculty',
+    resourceId: faculty._id.toString(),
+    description: `Deleted faculty ${faculty.fullName} (${faculty.employeeId})`,
+  });
+
+  return sendSuccess(res, null, 'Faculty deleted successfully');
 });
 
 export const assignSubject = asyncHandler(async (req: Request, res: Response) => {

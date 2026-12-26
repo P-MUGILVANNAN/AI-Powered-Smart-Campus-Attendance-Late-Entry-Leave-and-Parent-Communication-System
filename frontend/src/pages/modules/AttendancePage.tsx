@@ -10,6 +10,7 @@ import { useAuthStore } from '../../store/authStore';
 
 export function AttendancePage() {
   const user = useAuthStore((s) => s.user);
+  const isAdmin = user?.role === 'SUPER_ADMIN' || user?.role === 'COLLEGE_ADMIN';
   const canMark = ['SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD', 'FACULTY', 'CLASS_ADVISOR'].includes(user?.role || '');
   const [tab, setTab] = useState<'sessions' | 'corrections'>('sessions');
   const [startOpen, setStartOpen] = useState(false);
@@ -46,6 +47,7 @@ export function AttendancePage() {
   const { data: sections } = useQuery({ queryKey: ['secs-dd'], queryFn: async () => (await api.get('/sections?limit=100')).data.data, enabled: canMark });
   const { data: subjects } = useQuery({ queryKey: ['subs-dd'], queryFn: async () => (await api.get('/subjects?limit=100')).data.data, enabled: canMark });
   const { data: years } = useQuery({ queryKey: ['years-dd'], queryFn: async () => (await api.get('/academic-years?limit=20')).data.data, enabled: canMark });
+  const { data: facultyList } = useQuery({ queryKey: ['fac-dd'], queryFn: async () => (await api.get('/faculty?limit=100')).data.data, enabled: ['SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD'].includes(user?.role || '') });
 
   const startSession = useMutation({
     mutationFn: async (payload: Record<string, any>) => api.post('/attendance/sessions', payload),
@@ -131,7 +133,7 @@ export function AttendancePage() {
               </div>
             </div>
 
-            {qrInfo && (
+            {qrInfo && !isAdmin && (
               <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800 flex flex-wrap items-center gap-6">
                 <img src={qrInfo.qrDataUrl} alt="Attendance QR" className="w-40 h-40 rounded-lg border bg-white p-2" />
                 <div className="space-y-2">
@@ -250,6 +252,7 @@ export function AttendancePage() {
               const sec = (sections || []).find((s: any) => s._id === form.sectionId);
               startSession.mutate({
                 ...form,
+                institutionId: sec?.institutionId?._id || sec?.institutionId || user?.institutionId || undefined,
                 departmentId: sec?.departmentId?._id || sec?.departmentId,
                 semesterId: sec?.semesterId?._id || sec?.semesterId,
                 academicYearId: years?.[0]?._id,
@@ -257,19 +260,34 @@ export function AttendancePage() {
             }}
             className="space-y-3"
           >
-            <select required value={form.sectionId || ''} onChange={(e) => setForm({ ...form, sectionId: e.target.value })} className="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0]">
-              <option value="">Select Section *</option>
-              {(sections || []).map((s: any) => <option key={s._id} value={s._id}>{s.departmentId?.code} - Sec {s.name}</option>)}
-            </select>
-            <select required value={form.subjectId || ''} onChange={(e) => setForm({ ...form, subjectId: e.target.value })} className="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0]">
-              <option value="">Select Subject *</option>
-              {(subjects || []).map((s: any) => <option key={s._id} value={s._id}>{s.name} ({s.code})</option>)}
-            </select>
+            <div>
+              <label className="block text-xs font-semibold mb-1">Section *</label>
+              <select required value={form.sectionId || ''} onChange={(e) => setForm({ ...form, sectionId: e.target.value })} className="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0]">
+                <option value="">Select Section *</option>
+                {(sections || []).map((s: any) => <option key={s._id} value={s._id}>{s.departmentId?.code} - Sec {s.name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">Subject *</label>
+              <select required value={form.subjectId || ''} onChange={(e) => setForm({ ...form, subjectId: e.target.value })} className="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0]">
+                <option value="">Select Subject *</option>
+                {(subjects || []).map((s: any) => <option key={s._id} value={s._id}>{s.name} ({s.code})</option>)}
+              </select>
+            </div>
+            {['SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD'].includes(user?.role || '') && (
+              <div>
+                <label className="block text-xs font-semibold mb-1">Faculty (Optional — auto-resolved if assigned)</label>
+                <select value={form.facultyId || ''} onChange={(e) => setForm({ ...form, facultyId: e.target.value })} className="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0]">
+                  <option value="">Auto-resolve assigned faculty</option>
+                  {(facultyList || []).map((f: any) => <option key={f._id} value={f._id}>{f.fullName} ({f.employeeId})</option>)}
+                </select>
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-3">
               <input type="number" min={1} max={10} required value={form.periodNumber} onChange={(e) => setForm({ ...form, periodNumber: Number(e.target.value) })} className="px-3 py-2 text-sm rounded-lg border border-[#E2E8F0]" placeholder="Period #" />
               <select value={form.method} onChange={(e) => setForm({ ...form, method: e.target.value })} className="px-3 py-2 text-sm rounded-lg border border-[#E2E8F0]">
                 <option value="MANUAL">Manual</option>
-                <option value="QR">Dynamic QR</option>
+                {!isAdmin && <option value="QR">Dynamic QR</option>}
                 <option value="STUDENT_ID">Student ID</option>
               </select>
             </div>

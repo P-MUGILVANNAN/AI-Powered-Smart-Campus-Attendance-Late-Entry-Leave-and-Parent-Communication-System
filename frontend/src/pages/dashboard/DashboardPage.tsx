@@ -108,6 +108,40 @@ function AdminHodDashboardView({ data }: { data: any }) {
 
   return (
     <>
+      {/* Quick Management Actions */}
+      <div className="card-surface p-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-semibold text-[#0F172A] dark:text-white">Quick Administration</h2>
+          <p className="text-xs text-[#64748B]">Jump directly to core campus directories and academic setup.</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Link
+            to="/academics"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold transition-colors"
+          >
+            <Building2 className="w-3.5 h-3.5" /> Departments &amp; Setup
+          </Link>
+          <Link
+            to="/students"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-[#0F172A] dark:text-white text-xs font-semibold transition-colors"
+          >
+            <GraduationCap className="w-3.5 h-3.5 text-[#2563EB]" /> Students
+          </Link>
+          <Link
+            to="/faculty"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-[#0F172A] dark:text-white text-xs font-semibold transition-colors"
+          >
+            <Users className="w-3.5 h-3.5 text-[#2563EB]" /> Faculty
+          </Link>
+          <Link
+            to="/users-roles"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-[#0F172A] dark:text-white text-xs font-semibold transition-colors"
+          >
+            <ShieldCheck className="w-3.5 h-3.5 text-[#2563EB]" /> Users &amp; Roles
+          </Link>
+        </div>
+      </div>
+
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <KpiCard title="Total Students" value={kpis.totalStudents ?? 0} icon={GraduationCap} tone="blue" to="/students" />
         <KpiCard title="Total Faculty" value={kpis.totalFaculty ?? 0} icon={Users} tone="indigo" to="/faculty" />
@@ -131,8 +165,8 @@ function AdminHodDashboardView({ data }: { data: any }) {
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <KpiCard title="Departments" value={kpis.totalDepartments ?? 0} icon={Building2} tone="cyan" to="/academics" />
-        <KpiCard title="Registered Parents" value={kpis.totalParents ?? 0} icon={Users} tone="indigo" />
-        <KpiCard title="Active Users" value={kpis.activeUsers ?? 0} icon={CheckCircle2} tone="green" />
+        <KpiCard title="Registered Parents" value={kpis.totalParents ?? 0} icon={Users} tone="indigo" to="/parents" />
+        <KpiCard title="Active Users" value={kpis.activeUsers ?? 0} icon={CheckCircle2} tone="green" to="/users-roles" />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

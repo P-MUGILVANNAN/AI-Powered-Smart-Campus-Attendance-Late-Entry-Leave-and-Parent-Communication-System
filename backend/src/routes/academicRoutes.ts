@@ -43,6 +43,7 @@ export const campusRouter = buildCrudRouter(
   createCrudController(Campus, {
     resourceName: 'Campus',
     searchFields: ['name', 'code', 'city'],
+    populate: [{ path: 'institutionId', select: 'name code' }],
   })
 );
 
@@ -50,7 +51,11 @@ export const departmentRouter = buildCrudRouter(
   createCrudController(Department, {
     resourceName: 'Department',
     searchFields: ['name', 'code'],
-    populate: [{ path: 'hodUserId', select: 'fullName email' }],
+    populate: [
+      { path: 'institutionId', select: 'name code' },
+      { path: 'campusId', select: 'name code' },
+      { path: 'hodUserId', select: 'fullName email' },
+    ],
   })
 );
 
@@ -58,7 +63,10 @@ export const programmeRouter = buildCrudRouter(
   createCrudController(Programme, {
     resourceName: 'Programme',
     searchFields: ['name', 'code'],
-    populate: [{ path: 'departmentId', select: 'name code' }],
+    populate: [
+      { path: 'institutionId', select: 'name code' },
+      { path: 'departmentId', select: 'name code' },
+    ],
   })
 );
 
@@ -66,6 +74,7 @@ export const academicYearRouter = buildCrudRouter(
   createCrudController(AcademicYear, {
     resourceName: 'AcademicYear',
     searchFields: ['name'],
+    populate: [{ path: 'institutionId', select: 'name code' }],
   })
 );
 
@@ -73,7 +82,10 @@ export const batchRouter = buildCrudRouter(
   createCrudController(Batch, {
     resourceName: 'Batch',
     searchFields: ['name'],
-    populate: [{ path: 'programmeId', select: 'name code' }],
+    populate: [
+      { path: 'institutionId', select: 'name code' },
+      { path: 'programmeId', select: 'name code departmentId' },
+    ],
   })
 );
 
@@ -81,7 +93,10 @@ export const semesterRouter = buildCrudRouter(
   createCrudController(Semester, {
     resourceName: 'Semester',
     searchFields: ['name'],
-    populate: [{ path: 'academicYearId', select: 'name' }],
+    populate: [
+      { path: 'institutionId', select: 'name code' },
+      { path: 'academicYearId', select: 'name' },
+    ],
   })
 );
 
@@ -90,7 +105,10 @@ export const sectionRouter = buildCrudRouter(
     resourceName: 'Section',
     searchFields: ['name'],
     populate: [
+      { path: 'institutionId', select: 'name code' },
       { path: 'departmentId', select: 'name code' },
+      { path: 'programmeId', select: 'name code' },
+      { path: 'batchId', select: 'name' },
       { path: 'semesterId', select: 'name number' },
       { path: 'classroomId', select: 'name code' },
     ],
@@ -114,6 +132,10 @@ export const classroomRouter = buildCrudRouter(
     resourceName: 'Classroom',
     searchFields: ['name', 'code', 'building'],
     filterFields: ['status', 'roomType', 'campusId'],
+    populate: [
+      { path: 'institutionId', select: 'name code' },
+      { path: 'campusId', select: 'name code' },
+    ],
   })
 );
 

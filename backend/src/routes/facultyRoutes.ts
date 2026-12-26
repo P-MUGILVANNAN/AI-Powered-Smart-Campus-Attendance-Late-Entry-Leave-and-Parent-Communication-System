@@ -12,5 +12,7 @@ router.post('/assign-subject', authorize('SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD'),
 router.post('/assign-advisor', authorize('SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD'), facultyController.assignClassAdvisor);
 router.get('/:id', facultyController.getFacultyById);
 router.put('/:id', authorize('SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD'), facultyController.updateFaculty);
+router.patch('/:id/reset-password', authorize('SUPER_ADMIN', 'COLLEGE_ADMIN'), facultyController.resetFacultyPassword);
+router.delete('/:id', authorize('SUPER_ADMIN', 'COLLEGE_ADMIN'), facultyController.deleteFaculty);
 
 export default router;

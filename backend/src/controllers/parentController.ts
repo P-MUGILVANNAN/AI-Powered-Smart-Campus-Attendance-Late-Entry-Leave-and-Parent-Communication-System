@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs';
 import { asyncHandler } from '../utils/asyncHandler';
 import { buildPagination, parsePaginationQuery, sendSuccess } from '../utils/ApiResponse';
 import { ApiError } from '../utils/ApiError';
-import { resolveInstitutionFilter } from '../middleware/auth';
+import { resolveInstitutionFilter, resolveWriteInstitutionId } from '../middleware/auth';
 import { Parent, ParentStudentLink, Student, User } from '../models';
 import { env } from '../config/env';
 
@@ -25,12 +25,10 @@ export const listParents = asyncHandler(async (req: Request, res: Response) => {
 });
 
 export const createParent = asyncHandler(async (req: Request, res: Response) => {
-  const institutionId =
-    req.user?.role === 'SUPER_ADMIN' ? req.body.institutionId : req.user?.institutionId;
-  if (!institutionId) throw ApiError.badRequest('institutionId is required');
-
   const { fullName, email, mobileNumber, occupation, address, preferredChannel, password, studentId, relationship } =
     req.body;
+
+  const institutionId = await resolveWriteInstitutionId(req, { studentId });
 
   const existing = await User.findOne({ email: email.toLowerCase() });
   if (existing) throw ApiError.conflict('User with this email already exists');
@@ -69,6 +67,70 @@ export const createParent = asyncHandler(async (req: Request, res: Response) => 
   }
 
   return sendSuccess(res, parent, 'Parent account created', 201);
+});
+
+export const getParentById = asyncHandler(async (req: Request, res: Response) => {
+  const filter: Record<string, unknown> = {
+    _id: req.params.id,
+    ...resolveInstitutionFilter(req),
+  };
+  const parent = await Parent.findOne(filter).lean();
+  if (!parent) throw ApiError.notFound('Parent not found');
+
+  const links = await ParentStudentLink.find({ parentId: parent._id })
+    .populate('studentId', 'fullName registerNumber')
+    .lean();
+
+  return sendSuccess(res, { parent, children: links }, 'Parent details retrieved');
+});
+
+export const updateParent = asyncHandler(async (req: Request, res: Response) => {
+  const filter: Record<string, unknown> = {
+    _id: req.params.id,
+    ...resolveInstitutionFilter(req),
+  };
+  const { fullName, email, mobileNumber, occupation, address, preferredChannel, status } = req.body;
+  const parent = await Parent.findOneAndUpdate(
+    filter,
+    {
+      $set: {
+        ...(fullName !== undefined ? { fullName } : {}),
+        ...(email !== undefined ? { email: String(email).toLowerCase() } : {}),
+        ...(mobileNumber !== undefined ? { mobileNumber } : {}),
+        ...(occupation !== undefined ? { occupation } : {}),
+        ...(address !== undefined ? { address } : {}),
+        ...(preferredChannel !== undefined ? { preferredChannel } : {}),
+        ...(status !== undefined ? { status } : {}),
+      },
+    },
+    { new: true, runValidators: true }
+  );
+  if (!parent) throw ApiError.notFound('Parent not found');
+
+  await User.findByIdAndUpdate(parent.userId, {
+    ...(fullName ? { fullName } : {}),
+    ...(mobileNumber ? { phone: mobileNumber } : {}),
+    ...(status ? { status: status === 'active' ? 'active' : 'inactive' } : {}),
+  });
+
+  return sendSuccess(res, parent, 'Parent updated successfully');
+});
+
+export const deleteParent = asyncHandler(async (req: Request, res: Response) => {
+  const filter: Record<string, unknown> = {
+    _id: req.params.id,
+    ...resolveInstitutionFilter(req),
+  };
+  const parent = await Parent.findOne(filter);
+  if (!parent) throw ApiError.notFound('Parent not found');
+
+  await Promise.all([
+    ParentStudentLink.deleteMany({ parentId: parent._id }),
+    User.findByIdAndDelete(parent.userId),
+    Parent.findByIdAndDelete(parent._id),
+  ]);
+
+  return sendSuccess(res, null, 'Parent deleted successfully');
 });
 
 export const linkStudent = asyncHandler(async (req: Request, res: Response) => {
@@ -113,4 +175,33 @@ export const getMyChildren = asyncHandler(async (req: Request, res: Response) =>
     .lean();
 
   return sendSuccess(res, links, 'Linked children retrieved');
+});
+
+export const resetParentPassword = asyncHandler(async (req: Request, res: Response) => {
+  const { newPassword, confirmPassword } = req.body;
+  if (!newPassword || String(newPassword).length < 8) {
+    throw ApiError.badRequest('New password must be at least 8 characters');
+  }
+  if (confirmPassword !== undefined && newPassword !== confirmPassword) {
+    throw ApiError.badRequest('Passwords do not match');
+  }
+
+  const filter: Record<string, unknown> = {
+    _id: req.params.id,
+    ...resolveInstitutionFilter(req),
+  };
+  const parent = await Parent.findOne(filter);
+  if (!parent) throw ApiError.notFound('Parent not found');
+
+  const passwordHash = await bcrypt.hash(String(newPassword), 10);
+  await User.findByIdAndUpdate(parent.userId, {
+    $set: {
+      passwordHash,
+      mustChangePassword: false,
+      failedLoginAttempts: 0,
+      lockedUntil: undefined,
+    },
+  });
+
+  return sendSuccess(res, null, 'Parent password reset successfully');
 });

@@ -34,3 +34,22 @@ export interface ApiResponse<T> {
   data: T;
   pagination?: PaginationMeta;
 }
+
+export function getDashboardPathForRole(role?: RoleName): string {
+  switch (role) {
+    case 'STUDENT':
+      return '/student/dashboard';
+    case 'FACULTY':
+    case 'CLASS_ADVISOR':
+      return '/faculty/dashboard';
+    case 'SECURITY':
+      return '/security/dashboard';
+    case 'PARENT':
+      return '/parent/dashboard';
+    case 'SUPER_ADMIN':
+    case 'COLLEGE_ADMIN':
+    case 'HOD':
+    default:
+      return '/admin/dashboard';
+  }
+}

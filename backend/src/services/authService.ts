@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import { env } from '../config/env';
 import {
   AuditLog,
+  Institution,
   IUser,
   LoginHistory,
   RefreshSession,
@@ -40,6 +41,60 @@ function generateRefreshToken(user: IUser): string {
   );
 }
 
+const RESTRICTED_PUBLIC_ROLES = new Set(['SUPER_ADMIN', 'COLLEGE_ADMIN']);
+
+export async function registerUser(params: {
+  fullName: string;
+  email: string;
+  phone: string;
+  role: 'STUDENT' | 'PARENT' | 'FACULTY' | 'CLASS_ADVISOR' | 'HOD' | 'SECURITY';
+  password: string;
+}) {
+  const { fullName, email, phone, role, password } = params;
+  const normalizedEmail = email.trim().toLowerCase();
+
+  if (RESTRICTED_PUBLIC_ROLES.has(role)) {
+    throw ApiError.forbidden('Administrative accounts cannot be created via public registration');
+  }
+
+  const existing = await User.findOne({ email: normalizedEmail }).lean();
+  if (existing) {
+    throw ApiError.conflict('An account with this email address already exists');
+  }
+
+  const defaultInstitution = await Institution.findOne().select('_id').lean();
+  const passwordHash = await bcrypt.hash(password, 10);
+
+  const user = await User.create({
+    institutionId: defaultInstitution?._id,
+    fullName: fullName.trim(),
+    email: normalizedEmail,
+    phone: phone.trim(),
+    role,
+    passwordHash,
+    status: 'active',
+    mustChangePassword: false,
+  });
+
+  await AuditLog.create({
+    institutionId: user.institutionId,
+    actorId: user._id,
+    actorRole: user.role,
+    action: 'USER_REGISTERED',
+    resourceType: 'User',
+    resourceId: user._id.toString(),
+    description: `Self-registered user (${user.role})`,
+  });
+
+  return {
+    id: user._id.toString(),
+    fullName: user.fullName,
+    email: user.email,
+    phone: user.phone,
+    role: user.role,
+  };
+}
+
 export async function loginUser(params: {
   emailOrId: string;
   password: string;
@@ -50,7 +105,11 @@ export async function loginUser(params: {
   const normalized = emailOrId.trim();
 
   const user = await User.findOne({
-    $or: [{ email: normalized.toLowerCase() }, { institutionalId: normalized }],
+    $or: [
+      { email: normalized.toLowerCase() },
+      { institutionalId: normalized },
+      { institutionalId: normalized.toUpperCase() },
+    ],
   }).select('+passwordHash');
 
   if (!user) {

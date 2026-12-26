@@ -1,5 +1,5 @@
-import { ReactNode, useEffect, useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { createContext, ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
   BarChart3,
@@ -31,7 +31,7 @@ import {
 } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
 import { useThemeStore } from '../../store/themeStore';
-import { RoleName } from '../../types';
+import { getDashboardPathForRole, RoleName } from '../../types';
 import { api } from '../../services/api';
 import { CampusAssistantWidget } from '../ai/CampusAssistantWidget';
 import { io } from 'socket.io-client';
@@ -42,6 +42,7 @@ interface NavItem {
   to: string;
   icon: typeof LayoutDashboard;
   roles: RoleName[];
+  section?: string;
 }
 
 const NAV_ITEMS: NavItem[] = [
@@ -58,28 +59,39 @@ const NAV_ITEMS: NavItem[] = [
     roles: ['SUPER_ADMIN', 'COLLEGE_ADMIN'],
   },
   {
-    label: 'Students',
-    to: '/students',
-    icon: GraduationCap,
-    roles: ['SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD', 'FACULTY', 'CLASS_ADVISOR'],
-  },
-  {
-    label: 'Faculty',
-    to: '/faculty',
-    icon: Users,
-    roles: ['SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD'],
-  },
-  {
-    label: 'Parents',
-    to: '/parents',
-    icon: Users,
-    roles: ['SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD', 'CLASS_ADVISOR'],
-  },
-  {
-    label: 'Users & Roles',
+    label: 'All Users',
     to: '/users-roles',
     icon: ShieldCheck,
     roles: ['SUPER_ADMIN', 'COLLEGE_ADMIN'],
+    section: 'User Management',
+  },
+  {
+    label: 'Student Management',
+    to: '/students',
+    icon: GraduationCap,
+    roles: ['SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD', 'FACULTY', 'CLASS_ADVISOR'],
+    section: 'User Management',
+  },
+  {
+    label: 'Faculty Management',
+    to: '/faculty',
+    icon: Users,
+    roles: ['SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD'],
+    section: 'User Management',
+  },
+  {
+    label: 'Security Management',
+    to: '/security',
+    icon: ShieldAlert,
+    roles: ['SUPER_ADMIN', 'COLLEGE_ADMIN'],
+    section: 'User Management',
+  },
+  {
+    label: 'Parent Management',
+    to: '/parents',
+    icon: Users,
+    roles: ['SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD', 'CLASS_ADVISOR'],
+    section: 'User Management',
   },
   {
     label: 'Timetable',
@@ -139,7 +151,7 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Reports',
     to: '/reports',
     icon: BarChart3,
-    roles: ['SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD', 'FACULTY', 'CLASS_ADVISOR', 'SECURITY', 'PARENT'],
+    roles: ['SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD', 'CLASS_ADVISOR'],
   },
   {
     label: 'Settings',
@@ -155,13 +167,35 @@ const NAV_ITEMS: NavItem[] = [
   },
 ];
 
-export function DashboardLayout({ children }: { children: ReactNode }) {
+const InsideDashboardShellContext = createContext(false);
+let savedSidebarScrollTop = 0;
+
+export function DashboardShell() {
+  return (
+    <DashboardLayout>
+      <InsideDashboardShellContext.Provider value={true}>
+        <Outlet />
+      </InsideDashboardShellContext.Provider>
+    </DashboardLayout>
+  );
+}
+
+export function DashboardLayout({ children }: { children?: ReactNode }) {
+  const insideShell = useContext(InsideDashboardShellContext);
+  if (insideShell) {
+    return <>{children}</>;
+  }
+  return <DashboardLayoutInner>{children}</DashboardLayoutInner>;
+}
+
+function DashboardLayoutInner({ children }: { children?: ReactNode }) {
   const { user, accessToken, logout } = useAuthStore();
   const { darkMode, toggleDarkMode } = useThemeStore();
   const addToast = useToastStore((s) => s.addToast);
   const location = useLocation();
   const navigate = useNavigate();
 
+  const navRef = useRef<HTMLElement | null>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -170,6 +204,12 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
     { _id: string; title: string; message: string; isRead: boolean; createdAt: string }[]
   >([]);
   const [globalSearch, setGlobalSearch] = useState('');
+
+  useLayoutEffect(() => {
+    if (navRef.current) {
+      navRef.current.scrollTop = savedSidebarScrollTop;
+    }
+  }, [location.pathname]);
 
   useEffect(() => {
     let mounted = true;
@@ -240,7 +280,7 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
     }
   };
 
-  const SidebarContent = (
+  const renderSidebarContent = (isDesktop = false) => (
     <div className="flex flex-col h-full bg-[#0F172A] text-slate-200">
       <div className="h-16 px-4 flex items-center justify-between border-b border-slate-800 shrink-0">
         <Link to="/dashboard" className="flex items-center gap-2.5 overflow-hidden">
@@ -255,6 +295,7 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
           )}
         </Link>
         <button
+          type="button"
           onClick={() => setCollapsed(!collapsed)}
           className="hidden lg:flex p-1.5 rounded-lg text-slate-400 hover:bg-slate-800 hover:text-white"
         >
@@ -262,27 +303,48 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
         </button>
       </div>
 
-      <nav className="flex-1 overflow-y-auto p-3 space-y-1 scrollbar-hide">
-        {allowedNav.map((item) => {
+      <nav
+        ref={isDesktop ? navRef : undefined}
+        onScroll={
+          isDesktop
+            ? (e) => {
+                savedSidebarScrollTop = e.currentTarget.scrollTop;
+              }
+            : undefined
+        }
+        aria-label={isDesktop ? 'Sidebar navigation' : 'Mobile sidebar navigation'}
+        className="flex-1 overflow-y-auto p-3 space-y-1 scrollbar-hide"
+      >
+        {allowedNav.map((item, idx) => {
           const Icon = item.icon;
+          const resolvedTo = item.to === '/dashboard' ? getDashboardPathForRole(user?.role) : item.to;
           const active =
-            location.pathname === item.to ||
-            (item.to !== '/dashboard' && location.pathname.startsWith(item.to));
+            item.to === '/dashboard'
+              ? location.pathname === resolvedTo || location.pathname === '/dashboard'
+              : location.pathname === item.to || location.pathname.startsWith(item.to);
+          const prevSection = idx > 0 ? allowedNav[idx - 1].section : undefined;
+          const showSectionHeader = !collapsed && item.section && item.section !== prevSection;
           return (
-            <Link
-              key={item.to}
-              to={item.to}
-              onClick={() => setMobileOpen(false)}
-              title={collapsed ? item.label : undefined}
-              className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
-                active
-                  ? 'bg-[#2563EB] text-white shadow-sm'
-                  : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
-              }`}
-            >
-              <Icon className="w-4 h-4 shrink-0" />
-              {!collapsed && <span className="truncate">{item.label}</span>}
-            </Link>
+            <div key={item.to}>
+              {showSectionHeader && (
+                <p className="px-3 pt-3 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  {item.section}
+                </p>
+              )}
+              <Link
+                to={resolvedTo}
+                onClick={() => setMobileOpen(false)}
+                title={collapsed ? item.label : undefined}
+                className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+                  active
+                    ? 'bg-[#2563EB] text-white shadow-sm'
+                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                {!collapsed && <span className="truncate">{item.label}</span>}
+              </Link>
+            </div>
           );
         })}
       </nav>
@@ -315,13 +377,13 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
           collapsed ? 'w-[72px]' : 'w-64'
         } sticky top-0 h-screen z-30`}
       >
-        {SidebarContent}
+        {renderSidebarContent(true)}
       </aside>
 
       {/* Mobile Sidebar */}
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div className="w-64 h-full">{SidebarContent}</div>
+          <div className="w-64 h-full">{renderSidebarContent(false)}</div>
           <div className="flex-1 bg-slate-900/50" onClick={() => setMobileOpen(false)}>
             <button className="p-3 m-3 rounded-full bg-white text-slate-900">
               <X className="w-5 h-5" />
