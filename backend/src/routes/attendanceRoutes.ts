@@ -6,6 +6,7 @@ const router = Router();
 router.use(authenticate);
 
 router.get('/student-summary/:studentId', attendanceController.getStudentSummaryEndpoint);
+router.get('/my-records', authorize('STUDENT', 'PARENT'), attendanceController.getMyApprovedRecords);
 router.get('/sessions', attendanceController.listSessions);
 router.post(
   '/sessions',
@@ -20,7 +21,7 @@ router.post(
 );
 router.post(
   '/sessions/:id/finalize',
-  authorize('SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD', 'FACULTY', 'CLASS_ADVISOR'),
+  authorize('SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD'),
   attendanceController.finalizeSession
 );
 

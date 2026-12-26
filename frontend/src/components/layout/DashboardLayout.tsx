@@ -19,7 +19,6 @@ import {
   Menu,
   MessageSquare,
   Moon,
-  QrCode,
   Search,
   Settings,
   ShieldAlert,
@@ -104,12 +103,6 @@ const NAV_ITEMS: NavItem[] = [
     to: '/attendance',
     icon: ClipboardCheck,
     roles: ['SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD', 'FACULTY', 'CLASS_ADVISOR', 'STUDENT', 'PARENT'],
-  },
-  {
-    label: 'QR Scanner',
-    to: '/qr-scan',
-    icon: QrCode,
-    roles: ['STUDENT', 'SECURITY'],
   },
   {
     label: 'Gate & Late Entry',
@@ -275,6 +268,8 @@ function DashboardLayoutInner({ children }: { children?: ReactNode }) {
     if (!globalSearch.trim()) return;
     if (userRoles.has('STUDENT') || userRoles.has('PARENT')) {
       navigate('/attendance');
+    } else if (userRoles.has('SECURITY')) {
+      navigate(`/late-entries?search=${encodeURIComponent(globalSearch.trim())}`);
     } else {
       navigate(`/students?search=${encodeURIComponent(globalSearch.trim())}`);
     }

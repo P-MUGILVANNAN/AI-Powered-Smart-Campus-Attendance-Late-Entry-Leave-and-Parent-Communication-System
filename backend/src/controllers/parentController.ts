@@ -4,12 +4,26 @@ import { asyncHandler } from '../utils/asyncHandler';
 import { buildPagination, parsePaginationQuery, sendSuccess } from '../utils/ApiResponse';
 import { ApiError } from '../utils/ApiError';
 import { resolveInstitutionFilter, resolveWriteInstitutionId } from '../middleware/auth';
+import { getFacultyDepartmentContext, isDepartmentScopedRole } from '../utils/departmentAccess';
 import { Parent, ParentStudentLink, Student, User } from '../models';
 import { env } from '../config/env';
 
 export const listParents = asyncHandler(async (req: Request, res: Response) => {
   const { page, limit, skip, sortBy, sortOrder } = parsePaginationQuery(req.query);
   const filter: Record<string, unknown> = resolveInstitutionFilter(req);
+
+  if (isDepartmentScopedRole(req.user?.role)) {
+    const { departmentId, allowedSectionIds } = await getFacultyDepartmentContext(req);
+    const stuFilter: Record<string, unknown> = { departmentId };
+    if (req.user?.role === 'FACULTY' || req.user?.role === 'CLASS_ADVISOR') {
+      stuFilter.sectionId = { $in: allowedSectionIds };
+    }
+    const scopedStudentIds = await Student.find(stuFilter).distinct('_id');
+    const scopedParentIds = await ParentStudentLink.find({
+      studentId: { $in: scopedStudentIds },
+    }).distinct('parentId');
+    filter._id = { $in: scopedParentIds };
+  }
 
   if (typeof req.query.search === 'string' && req.query.search.trim()) {
     const regex = new RegExp(req.query.search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
@@ -78,8 +92,24 @@ export const getParentById = asyncHandler(async (req: Request, res: Response) =>
   if (!parent) throw ApiError.notFound('Parent not found');
 
   const links = await ParentStudentLink.find({ parentId: parent._id })
-    .populate('studentId', 'fullName registerNumber')
+    .populate('studentId', 'fullName registerNumber departmentId sectionId')
     .lean();
+
+  if (isDepartmentScopedRole(req.user?.role)) {
+    const { departmentId, allowedSectionIds } = await getFacultyDepartmentContext(req);
+    const authorizedLinks = links.filter((l) => {
+      const stu = l.studentId as unknown as { departmentId?: { toString(): string }; sectionId?: { toString(): string } };
+      if (!stu?.departmentId || stu.departmentId.toString() !== departmentId.toString()) return false;
+      if (req.user?.role === 'FACULTY' || req.user?.role === 'CLASS_ADVISOR') {
+        return Boolean(stu.sectionId && allowedSectionIds.includes(stu.sectionId.toString()));
+      }
+      return true;
+    });
+    if (authorizedLinks.length === 0) {
+      throw ApiError.forbidden('Access denied. This parent is not linked to any student in your authorized scope.');
+    }
+    return sendSuccess(res, { parent, children: authorizedLinks }, 'Parent details retrieved');
+  }
 
   return sendSuccess(res, { parent, children: links }, 'Parent details retrieved');
 });

@@ -22,7 +22,6 @@ import { StudentDetailPage } from './pages/modules/StudentDetailPage';
 import { FacultyPage } from './pages/modules/FacultyPage';
 import { TimetablePage } from './pages/modules/TimetablePage';
 import { AttendancePage } from './pages/modules/AttendancePage';
-import { QrScanPage } from './pages/modules/QrScanPage';
 import { LateEntriesPage } from './pages/modules/LateEntriesPage';
 import { LeavesPage } from './pages/modules/LeavesPage';
 import { GatePassesPage } from './pages/modules/GatePassesPage';
@@ -183,7 +182,6 @@ export function App() {
             />
             <Route path="/timetable" element={<TimetablePage />} />
             <Route path="/attendance" element={<AttendancePage />} />
-            <Route path="/qr-scan" element={<QrScanPage />} />
             <Route path="/late-entries" element={<LateEntriesPage />} />
             <Route path="/leaves" element={<LeavesPage />} />
             <Route path="/gate-passes" element={<GatePassesPage />} />
@@ -205,7 +203,14 @@ export function App() {
                 </RoleRoute>
               }
             />
-            <Route path="/settings" element={<SettingsPage />} />
+            <Route
+              path="/settings"
+              element={
+                <RoleRoute roles={['SUPER_ADMIN', 'COLLEGE_ADMIN']}>
+                  <SettingsPage />
+                </RoleRoute>
+              }
+            />
             <Route path="/audit-logs" element={<AuditLogsPage />} />
             <Route path="/profile" element={<ProfilePage />} />
             <Route

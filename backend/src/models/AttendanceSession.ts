@@ -18,6 +18,7 @@ export interface IAttendanceSession extends Document {
   topicCovered?: string;
   startedAt: Date;
   submittedAt?: Date;
+  submittedBy?: Types.ObjectId;
   finalizedAt?: Date;
   finalizedBy?: Types.ObjectId;
   totalEligible: number;
@@ -53,6 +54,7 @@ const attendanceSessionSchema = new Schema<IAttendanceSession>(
     topicCovered: { type: String },
     startedAt: { type: Date, default: Date.now },
     submittedAt: { type: Date },
+    submittedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     finalizedAt: { type: Date },
     finalizedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     totalEligible: { type: Number, default: 0 },

@@ -3,7 +3,7 @@ import { asyncHandler } from '../utils/asyncHandler';
 import { sendSuccess } from '../utils/ApiResponse';
 import { ApiError } from '../utils/ApiError';
 import * as authService from '../services/authService';
-import { LoginHistory, User, Student, Faculty, Parent, Security } from '../models';
+import { LoginHistory, User, Student, Faculty, Parent, ParentStudentLink, Security } from '../models';
 import { env } from '../config/env';
 
 const REFRESH_COOKIE_NAME = 'campussync_refresh';
@@ -90,7 +90,13 @@ export const me = asyncHandler(async (req: Request, res: Response) => {
       .populate('departmentId', 'name code')
       .lean();
   } else if (user.role === 'PARENT') {
-    profile = await Parent.findOne({ userId: user._id }).lean();
+    const parent = await Parent.findOne({ userId: user._id }).lean();
+    if (parent) {
+      const links = await ParentStudentLink.find({ parentId: parent._id })
+        .populate('studentId', 'fullName registerNumber departmentId sectionId semesterId')
+        .lean();
+      profile = { ...parent, linkedStudents: links.map((l) => l.studentId).filter(Boolean) };
+    }
   } else if (user.role === 'SECURITY') {
     profile = await Security.findOne({ userId: user._id }).lean();
   }
