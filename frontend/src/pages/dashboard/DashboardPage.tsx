@@ -115,7 +115,15 @@ function AdminHodDashboardView({ data }: { data: any }) {
 
   return (
     <>
-      {user?.role === 'HOD' && <HodTimetableApprovalCard />}
+      {user?.role === 'HOD' && (
+        <>
+          <HodAttendanceVerificationCard />
+          <HodTimetableApprovalCard />
+        </>
+      )}
+      {(user?.role === 'SUPER_ADMIN' || user?.role === 'COLLEGE_ADMIN') && (
+        <AdminAttendanceMonitoringCard />
+      )}
       {/* Quick Management Actions */}
       <div className="card-surface p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -685,6 +693,356 @@ function HodTimetableApprovalCard() {
               Submit Feedback
             </button>
           </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function formatAttendanceStatus(status: string): string {
+  if (status === 'DRAFT') return 'Draft';
+  if (status === 'SUBMITTED') return 'Pending HOD Verification';
+  if (status === 'CORRECTION_REQUIRED') return 'Correction Required';
+  if (status === 'FINALIZED') return 'Approved';
+  if (status === 'REJECTED') return 'Rejected';
+  return status;
+}
+
+function HodAttendanceVerificationCard() {
+  const qc = useQueryClient();
+  const addToast = useToastStore((s) => s.addToast);
+  const [statusFilter, setStatusFilter] = useState('SUBMITTED');
+  const [dateFilter, setDateFilter] = useState('');
+  const [rejectTarget, setRejectTarget] = useState<{
+    sessionId: string;
+    action: 'REJECTED' | 'CORRECTION_REQUIRED';
+    label: string;
+  } | null>(null);
+  const [reason, setReason] = useState('');
+
+  const { data: monitoring, isLoading } = useQuery({
+    queryKey: ['hod-attendance-monitoring', statusFilter, dateFilter],
+    queryFn: async () => {
+      const params = new URLSearchParams();
+      if (statusFilter) params.set('status', statusFilter);
+      if (dateFilter) params.set('dateString', dateFilter);
+      const { data } = await api.get(`/attendance/monitoring?${params.toString()}`);
+      return data.data;
+    },
+  });
+
+  const verifyMut = useMutation({
+    mutationFn: (payload: {
+      sessionId: string;
+      action: 'APPROVED' | 'REJECTED' | 'CORRECTION_REQUIRED';
+      rejectionReason?: string;
+    }) =>
+      api.post(`/attendance/sessions/${payload.sessionId}/verify`, {
+        action: payload.action,
+        rejectionReason: payload.rejectionReason,
+      }),
+    onSuccess: (_res, vars) => {
+      const msg =
+        vars.action === 'APPROVED'
+          ? 'Attendance verified and approved'
+          : vars.action === 'CORRECTION_REQUIRED'
+          ? 'Correction request sent to faculty'
+          : 'Attendance rejected';
+      addToast('success', msg);
+      qc.invalidateQueries({ queryKey: ['hod-attendance-monitoring'] });
+      qc.invalidateQueries({ queryKey: ['attendance-sessions'] });
+      setRejectTarget(null);
+      setReason('');
+    },
+    onError: (err: any) => {
+      addToast('error', err?.response?.data?.message || 'Failed to verify attendance');
+    },
+  });
+
+  const sessions = monitoring?.sessions || [];
+  const summary = monitoring?.summary || {};
+
+  return (
+    <div className="card-surface p-5 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <div className="w-9 h-9 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 flex items-center justify-center">
+            <CalendarCheck className="w-4 h-4" />
+          </div>
+          <div>
+            <h2 className="text-sm font-semibold text-[#0F172A] dark:text-white">
+              Attendance Verification{' '}
+              {summary.pendingVerification > 0 ? `(${summary.pendingVerification} Pending)` : ''}
+            </h2>
+            <p className="text-xs text-[#64748B]">
+              Verify department attendance submitted by faculty, request corrections, or reject with a reason.
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="px-2.5 py-1.5 rounded-lg border border-[#E2E8F0] dark:border-slate-700 text-xs bg-white dark:bg-slate-900"
+          >
+            <option value="SUBMITTED">Pending HOD Verification</option>
+            <option value="">All Statuses</option>
+            <option value="FINALIZED">Approved</option>
+            <option value="CORRECTION_REQUIRED">Correction Required</option>
+            <option value="REJECTED">Rejected</option>
+          </select>
+          <input
+            type="date"
+            value={dateFilter}
+            onChange={(e) => setDateFilter(e.target.value)}
+            className="px-2.5 py-1.5 rounded-lg border border-[#E2E8F0] dark:border-slate-700 text-xs bg-white dark:bg-slate-900"
+          />
+          <Link
+            to="/attendance"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E2E8F0] dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
+          >
+            Open Attendance &amp; History
+          </Link>
+        </div>
+      </div>
+
+      {isLoading ? (
+        <p className="text-xs text-[#64748B]">Loading department attendance submissions...</p>
+      ) : sessions.length === 0 ? (
+        <p className="text-xs text-[#64748B]">No attendance submissions match the selected filter.</p>
+      ) : (
+        <div className="space-y-2.5">
+          {sessions.slice(0, 6).map((s: any) => (
+            <div
+              key={s._id}
+              className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-lg border border-[#E2E8F0] dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/40"
+            >
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-semibold text-[#0F172A] dark:text-white">
+                    {s.subjectId?.name} ({s.subjectId?.code}) — Sec {s.sectionId?.name}
+                  </span>
+                  <StatusBadge status={formatAttendanceStatus(s.status)} />
+                </div>
+                <p className="text-xs text-[#64748B]">
+                  Faculty: {s.facultyId?.fullName || '-'} • {s.dateString} • Period {s.periodNumber} • Present:{' '}
+                  {s.presentCount ?? 0} / Absent: {s.absentCount ?? 0}
+                </p>
+                {s.rejectionReason && (
+                  <p className="text-xs text-rose-600">Reason: {s.rejectionReason}</p>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Link
+                  to="/attendance"
+                  className="px-2.5 py-1.5 rounded-lg border border-[#E2E8F0] dark:border-slate-700 text-xs font-medium hover:bg-white dark:hover:bg-slate-800"
+                >
+                  Review Students
+                </Link>
+                {s.status === 'SUBMITTED' && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={verifyMut.isPending}
+                      onClick={() => verifyMut.mutate({ sessionId: s._id, action: 'APPROVED' })}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" /> Approve
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setRejectTarget({
+                          sessionId: s._id,
+                          action: 'CORRECTION_REQUIRED',
+                          label: `${s.subjectId?.code || ''} Sec ${s.sectionId?.name || ''} (${s.dateString})`,
+                        })
+                      }
+                      className="px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold"
+                    >
+                      Request Correction
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setRejectTarget({
+                          sessionId: s._id,
+                          action: 'REJECTED',
+                          label: `${s.subjectId?.code || ''} Sec ${s.sectionId?.name || ''} (${s.dateString})`,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold"
+                    >
+                      <XCircle className="w-3.5 h-3.5" /> Reject
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {rejectTarget && (
+        <div className="p-3.5 rounded-lg border border-amber-200 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/20 space-y-2.5">
+          <p className="text-xs font-semibold text-[#0F172A] dark:text-white">
+            {rejectTarget.action === 'REJECTED' ? 'Reject Attendance' : 'Request Corrections'}: {rejectTarget.label}
+          </p>
+          <textarea
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            rows={2}
+            placeholder="Enter mandatory reason or correction instructions for the faculty..."
+            className="w-full rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
+          />
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setRejectTarget(null);
+                setReason('');
+              }}
+              className="px-3 py-1.5 rounded-lg border border-[#E2E8F0] dark:border-slate-700 text-xs font-medium"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={!reason.trim() || verifyMut.isPending}
+              onClick={() =>
+                verifyMut.mutate({
+                  sessionId: rejectTarget.sessionId,
+                  action: rejectTarget.action,
+                  rejectionReason: reason.trim(),
+                })
+              }
+              className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold disabled:opacity-50"
+            >
+              Submit Feedback
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AdminAttendanceMonitoringCard() {
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+
+  const { data: monitoring, isLoading } = useQuery({
+    queryKey: ['admin-attendance-monitoring', search, statusFilter],
+    queryFn: async () => {
+      const params = new URLSearchParams();
+      if (search.trim()) params.set('search', search.trim());
+      if (statusFilter) params.set('status', statusFilter);
+      const { data } = await api.get(`/attendance/monitoring?${params.toString()}`);
+      return data.data;
+    },
+  });
+
+  const summary = monitoring?.summary || {};
+  const sessions = monitoring?.sessions || [];
+
+  return (
+    <div className="card-surface p-5 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-semibold text-[#0F172A] dark:text-white">Attendance Monitoring</h2>
+          <p className="text-xs text-[#64748B]">
+            Institution-wide visibility into faculty attendance submissions and HOD verification status.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search dept, class, faculty, HOD..."
+            className="px-3 py-1.5 rounded-lg border border-[#E2E8F0] dark:border-slate-700 text-xs bg-white dark:bg-slate-900"
+          />
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="px-2.5 py-1.5 rounded-lg border border-[#E2E8F0] dark:border-slate-700 text-xs bg-white dark:bg-slate-900"
+          >
+            <option value="">All Statuses</option>
+            <option value="SUBMITTED">Pending HOD Verification</option>
+            <option value="FINALIZED">Approved</option>
+            <option value="REJECTED">Rejected</option>
+            <option value="CORRECTION_REQUIRED">Correction Required</option>
+          </select>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+        <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900/50 border border-[#E2E8F0] dark:border-slate-800">
+          <p className="text-[11px] text-[#64748B]">Total Submissions</p>
+          <p className="text-lg font-bold text-[#0F172A] dark:text-white">{summary.totalSubmissions ?? 0}</p>
+        </div>
+        <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/40">
+          <p className="text-[11px] text-amber-800 dark:text-amber-300">Pending HOD Verification</p>
+          <p className="text-lg font-bold text-amber-700 dark:text-amber-200">{summary.pendingVerification ?? 0}</p>
+        </div>
+        <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900/40">
+          <p className="text-[11px] text-emerald-800 dark:text-emerald-300">Approved</p>
+          <p className="text-lg font-bold text-emerald-700 dark:text-emerald-200">{summary.approved ?? 0}</p>
+        </div>
+        <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900/40">
+          <p className="text-[11px] text-rose-800 dark:text-rose-300">Rejected</p>
+          <p className="text-lg font-bold text-rose-700 dark:text-rose-200">{summary.rejected ?? 0}</p>
+        </div>
+        <div className="p-3 rounded-lg bg-orange-50 dark:bg-orange-950/20 border border-orange-200 dark:border-orange-900/40">
+          <p className="text-[11px] text-orange-800 dark:text-orange-300">Awaiting Correction</p>
+          <p className="text-lg font-bold text-orange-700 dark:text-orange-200">{summary.correctionRequired ?? 0}</p>
+        </div>
+      </div>
+
+      {isLoading ? (
+        <p className="text-xs text-[#64748B]">Loading monitoring table...</p>
+      ) : sessions.length === 0 ? (
+        <p className="text-xs text-[#64748B]">No attendance submissions found.</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="text-left text-[#64748B] border-b border-[#E2E8F0] dark:border-slate-800">
+                <th className="py-2 pr-3">Department</th>
+                <th className="py-2 pr-3">Class &amp; Section</th>
+                <th className="py-2 pr-3">Subject</th>
+                <th className="py-2 pr-3">Faculty</th>
+                <th className="py-2 pr-3">Date &amp; Period</th>
+                <th className="py-2 pr-3">Status</th>
+                <th className="py-2 pr-3">HOD</th>
+                <th className="py-2 pr-3">Verified At</th>
+                <th className="py-2">Reason / Notes</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#E2E8F0] dark:divide-slate-800">
+              {sessions.slice(0, 15).map((s: any) => (
+                <tr key={s._id}>
+                  <td className="py-2 pr-3 font-medium">{s.departmentId?.code || s.departmentId?.name || '-'}</td>
+                  <td className="py-2 pr-3">Sec {s.sectionId?.name || '-'}</td>
+                  <td className="py-2 pr-3">
+                    {s.subjectId?.name || '-'} ({s.subjectId?.code || '-'})
+                  </td>
+                  <td className="py-2 pr-3">{s.facultyId?.fullName || '-'}</td>
+                  <td className="py-2 pr-3">
+                    {s.dateString} • P{s.periodNumber}
+                  </td>
+                  <td className="py-2 pr-3">
+                    <StatusBadge status={formatAttendanceStatus(s.status)} />
+                  </td>
+                  <td className="py-2 pr-3">{s.hodId?.fullName || s.finalizedBy?.fullName || '-'}</td>
+                  <td className="py-2 pr-3">
+                    {s.verifiedAt || s.finalizedAt ? new Date(s.verifiedAt || s.finalizedAt).toLocaleString() : '-'}
+                  </td>
+                  <td className="py-2 text-rose-600">{s.rejectionReason || '-'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
     </div>
