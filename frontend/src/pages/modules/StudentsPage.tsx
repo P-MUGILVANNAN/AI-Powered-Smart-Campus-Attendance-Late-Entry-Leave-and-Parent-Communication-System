@@ -87,7 +87,7 @@ export function StudentsPage() {
   const qc = useQueryClient();
   const addToast = useToastStore((s) => s.addToast);
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, error } = useQuery({
     queryKey: ['students', page, limit, search, deptFilter],
     queryFn: async () => {
       const qs = new URLSearchParams({
@@ -393,6 +393,11 @@ export function StudentsPage() {
           </button>
         </div>
 
+        {isError ? (
+          <div role="alert" className="card-surface p-6 border border-red-200 bg-red-50/70 text-sm text-[#DC2626]">
+            {(error as any)?.response?.data?.message || 'Unable to load student records.'}
+          </div>
+        ) : (
         <DataTable
           data={data?.data || []}
           columns={columns}
@@ -427,6 +432,7 @@ export function StudentsPage() {
           onLimitChange={setLimit}
           onExport={handleExport}
         />
+        )}
 
         {/* Add / Edit Student Modal */}
         <Modal

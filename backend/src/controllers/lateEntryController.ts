@@ -3,6 +3,8 @@ import { asyncHandler } from '../utils/asyncHandler';
 import { buildPagination, parsePaginationQuery, sendSuccess } from '../utils/ApiResponse';
 import { ApiError } from '../utils/ApiError';
 import { resolveInstitutionFilter } from '../middleware/auth';
+import { getParentLinkedStudentIds } from '../utils/parentAccess';
+import { getFacultyDepartmentContext, isDepartmentScopedRole } from '../utils/departmentAccess';
 import {
   ClassAdvisorAssignment,
   Faculty,
@@ -228,6 +230,25 @@ export const listGateEntries = asyncHandler(async (req: Request, res: Response) 
   if (req.query.entryType) filter.entryType = req.query.entryType;
   if (req.query.isLate !== undefined) filter.isLate = req.query.isLate === 'true';
 
+  if (req.user?.role === 'STUDENT') {
+    const stu = await Student.findOne({ userId: req.user.userId }).lean();
+    filter.studentId = stu ? stu._id : null;
+  } else if (req.user?.role === 'PARENT') {
+    const { linkedStudentIds } = await getParentLinkedStudentIds(
+      req.user.userId,
+      req.query.studentId as string | undefined
+    );
+    filter.studentId = req.query.studentId ? req.query.studentId : { $in: linkedStudentIds };
+  } else if (isDepartmentScopedRole(req.user?.role)) {
+    const { departmentId, allowedSectionIds } = await getFacultyDepartmentContext(req);
+    const stuFilter: Record<string, unknown> = { departmentId };
+    if (req.user?.role === 'FACULTY' || req.user?.role === 'CLASS_ADVISOR') {
+      stuFilter.sectionId = { $in: allowedSectionIds };
+    }
+    const deptStudentIds = await Student.find(stuFilter).distinct('_id');
+    filter.studentId = { $in: deptStudentIds };
+  }
+
   const [items, total] = await Promise.all([
     GateEntry.find(filter)
       .populate('studentId', 'fullName registerNumber departmentId sectionId')
@@ -254,9 +275,22 @@ export const listLateEntries = asyncHandler(async (req: Request, res: Response) 
   if (req.user?.role === 'STUDENT') {
     const stu = await Student.findOne({ userId: req.user.userId });
     if (stu) filter.studentId = stu._id;
-  } else if (req.user?.role === 'HOD') {
-    const fac = await Faculty.findOne({ userId: req.user.userId });
-    if (fac) filter.departmentId = fac.departmentId;
+  } else if (req.user?.role === 'PARENT') {
+    const { linkedStudentIds } = await getParentLinkedStudentIds(
+      req.user.userId,
+      req.query.studentId as string | undefined
+    );
+    filter.studentId = req.query.studentId ? req.query.studentId : { $in: linkedStudentIds };
+  } else if (isDepartmentScopedRole(req.user?.role)) {
+    const { departmentId, allowedSectionIds } = await getFacultyDepartmentContext(req);
+    filter.departmentId = departmentId;
+    if (req.user?.role === 'FACULTY' || req.user?.role === 'CLASS_ADVISOR') {
+      if (!req.query.sectionId) {
+        filter.sectionId = { $in: allowedSectionIds };
+      } else if (!allowedSectionIds.includes(String(req.query.sectionId))) {
+        throw ApiError.forbidden('You are not assigned to this section');
+      }
+    }
   }
 
   const [items, total] = await Promise.all([

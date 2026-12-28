@@ -3,6 +3,8 @@ import { asyncHandler } from '../utils/asyncHandler';
 import { buildPagination, parsePaginationQuery, sendSuccess } from '../utils/ApiResponse';
 import { ApiError } from '../utils/ApiError';
 import { resolveInstitutionFilter } from '../middleware/auth';
+import { getParentLinkedStudentIds } from '../utils/parentAccess';
+import { getFacultyDepartmentContext, isDepartmentScopedRole } from '../utils/departmentAccess';
 import {
   ClassAdvisorAssignment,
   Department,
@@ -42,22 +44,20 @@ export const listLeaves = asyncHandler(async (req: Request, res: Response) => {
     const stu = await Student.findOne({ userId: req.user.userId });
     if (stu) filter.studentId = stu._id;
   } else if (req.user?.role === 'PARENT') {
-    const parent = await Parent.findOne({ userId: req.user.userId });
-    if (parent) {
-      const childIds = await ParentStudentLink.find({ parentId: parent._id }).distinct('studentId');
-      filter.studentId = { $in: childIds };
-    }
-  } else if (req.user?.role === 'HOD') {
-    const fac = await Faculty.findOne({ userId: req.user.userId });
-    if (fac) filter.departmentId = fac.departmentId;
-  } else if (req.user?.role === 'CLASS_ADVISOR') {
-    const fac = await Faculty.findOne({ userId: req.user.userId });
-    if (fac) {
-      const secIds = await ClassAdvisorAssignment.find({
-        facultyId: fac._id,
-        status: 'active',
-      }).distinct('sectionId');
-      filter.sectionId = { $in: secIds };
+    const { linkedStudentIds } = await getParentLinkedStudentIds(
+      req.user.userId,
+      req.query.studentId as string | undefined
+    );
+    filter.studentId = req.query.studentId ? req.query.studentId : { $in: linkedStudentIds };
+  } else if (isDepartmentScopedRole(req.user?.role)) {
+    const { departmentId, allowedSectionIds } = await getFacultyDepartmentContext(req);
+    filter.departmentId = departmentId;
+    if (req.user?.role === 'CLASS_ADVISOR' || req.user?.role === 'FACULTY') {
+      if (!req.query.sectionId) {
+        filter.sectionId = { $in: allowedSectionIds };
+      } else if (!allowedSectionIds.includes(String(req.query.sectionId))) {
+        throw ApiError.forbidden('You are not assigned to this section');
+      }
     }
   }
 
@@ -248,6 +248,19 @@ export const reviewLeave = asyncHandler(async (req: Request, res: Response) => {
     ...resolveInstitutionFilter(req),
   });
   if (!leave) throw ApiError.notFound('Leave application not found');
+
+  if (isDepartmentScopedRole(req.user?.role)) {
+    const { departmentId, allowedSectionIds } = await getFacultyDepartmentContext(req);
+    if (leave.departmentId.toString() !== departmentId.toString()) {
+      throw ApiError.forbidden('Access denied. You can only review leave requests in your assigned department.');
+    }
+    if (
+      (req.user?.role === 'FACULTY' || req.user?.role === 'CLASS_ADVISOR') &&
+      !allowedSectionIds.includes(leave.sectionId.toString())
+    ) {
+      throw ApiError.forbidden('Access denied. You can only review leave requests in your assigned classes.');
+    }
+  }
 
   const role = req.user?.role;
   const stage: 'CLASS_ADVISOR' | 'HOD' | 'ADMIN' =

@@ -10,6 +10,11 @@ import { buildPagination, parsePaginationQuery, sendSuccess } from '../utils/Api
 import { ApiError } from '../utils/ApiError';
 import { resolveInstitutionFilter, resolveWriteInstitutionId } from '../middleware/auth';
 import {
+  assertStudentInDepartmentScope,
+  getFacultyDepartmentContext,
+  isDepartmentScopedRole,
+} from '../utils/departmentAccess';
+import {
   AIRecommendation,
   AttendancePrediction,
   AttendanceRecord,
@@ -49,6 +54,8 @@ async function assertStudentAccess(req: Request, studentId: string) {
     if (!link) throw ApiError.forbidden('You can only access your linked children');
   }
 
+  await assertStudentInDepartmentScope(req, student);
+
   return student;
 }
 
@@ -61,24 +68,17 @@ export const listStudents = asyncHandler(async (req: Request, res: Response) => 
   if (req.query.sectionId) filter.sectionId = req.query.sectionId;
   if (req.query.accountStatus) filter.accountStatus = req.query.accountStatus;
 
-  // Faculty / Class Advisor / HOD scoping
-  if (req.user?.role === 'FACULTY' || req.user?.role === 'CLASS_ADVISOR') {
-    const faculty = await Faculty.findOne({ userId: req.user.userId });
-    if (faculty) {
-      const [subAssigns, advAssigns] = await Promise.all([
-        FacultyAssignment.find({ facultyId: faculty._id, status: 'active' }).distinct('sectionId'),
-        ClassAdvisorAssignment.find({ facultyId: faculty._id, status: 'active' }).distinct('sectionId'),
-      ]);
-      const allowedSections = [...new Set([...subAssigns.map(String), ...advAssigns.map(String)])];
+  // Faculty / Class Advisor / HOD scoping (always enforce assigned departmentId)
+  if (isDepartmentScopedRole(req.user?.role)) {
+    const { departmentId, allowedSectionIds } = await getFacultyDepartmentContext(req);
+    filter.departmentId = departmentId;
+    if (req.user?.role === 'FACULTY' || req.user?.role === 'CLASS_ADVISOR') {
       if (!req.query.sectionId) {
-        filter.sectionId = { $in: allowedSections };
-      } else if (!allowedSections.includes(String(req.query.sectionId))) {
+        filter.sectionId = { $in: allowedSectionIds };
+      } else if (!allowedSectionIds.includes(String(req.query.sectionId))) {
         throw ApiError.forbidden('You are not assigned to this section');
       }
     }
-  } else if (req.user?.role === 'HOD') {
-    const faculty = await Faculty.findOne({ userId: req.user.userId });
-    if (faculty) filter.departmentId = faculty.departmentId;
   }
 
   if (typeof req.query.search === 'string' && req.query.search.trim()) {
@@ -603,6 +603,18 @@ export const exportStudents = asyncHandler(async (req: Request, res: Response) =
   const filter: Record<string, unknown> = resolveInstitutionFilter(req);
   if (req.query.departmentId) filter.departmentId = req.query.departmentId;
   if (req.query.sectionId) filter.sectionId = req.query.sectionId;
+
+  if (isDepartmentScopedRole(req.user?.role)) {
+    const { departmentId, allowedSectionIds } = await getFacultyDepartmentContext(req);
+    filter.departmentId = departmentId;
+    if (req.user?.role === 'FACULTY' || req.user?.role === 'CLASS_ADVISOR') {
+      if (!req.query.sectionId) {
+        filter.sectionId = { $in: allowedSectionIds };
+      } else if (!allowedSectionIds.includes(String(req.query.sectionId))) {
+        throw ApiError.forbidden('You are not assigned to this section');
+      }
+    }
+  }
 
   const students = await Student.find(filter)
     .populate('departmentId', 'name code')

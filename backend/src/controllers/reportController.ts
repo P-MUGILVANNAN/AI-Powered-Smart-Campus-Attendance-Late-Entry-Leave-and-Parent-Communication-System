@@ -6,6 +6,7 @@ import { asyncHandler } from '../utils/asyncHandler';
 import { sendSuccess } from '../utils/ApiResponse';
 import { ApiError } from '../utils/ApiError';
 import { resolveInstitutionFilter } from '../middleware/auth';
+import { getFacultyDepartmentContext, isDepartmentScopedRole } from '../utils/departmentAccess';
 import {
   AttendancePrediction,
   AttendanceRecord,
@@ -582,7 +583,21 @@ export const getReportData = asyncHandler(async (req: Request, res: Response) =>
   }
 
   const filter = resolveInstitutionFilter(req);
-  const data = await generateReportRows(reportType, filter, req.query);
+  const effectiveQuery: Record<string, unknown> = { ...req.query };
+  if (isDepartmentScopedRole(req.user?.role)) {
+    const { departmentId, allowedSectionIds } = await getFacultyDepartmentContext(req);
+    filter.departmentId = departmentId;
+    effectiveQuery.departmentId = departmentId.toString();
+    if (req.user?.role === 'CLASS_ADVISOR' || req.user?.role === 'FACULTY') {
+      if (effectiveQuery.sectionId && !allowedSectionIds.includes(String(effectiveQuery.sectionId))) {
+        throw ApiError.forbidden('You are not assigned to this section');
+      }
+      if (!effectiveQuery.sectionId) {
+        filter.sectionId = { $in: allowedSectionIds };
+      }
+    }
+  }
+  const data = await generateReportRows(reportType, filter, effectiveQuery);
   return sendSuccess(res, data, 'Report generated');
 });
 
@@ -594,7 +609,21 @@ export const exportReport = asyncHandler(async (req: Request, res: Response) => 
   }
 
   const filter = resolveInstitutionFilter(req);
-  const { title, columns, rows } = await generateReportRows(reportType, filter, req.query);
+  const effectiveQuery: Record<string, unknown> = { ...req.query };
+  if (isDepartmentScopedRole(req.user?.role)) {
+    const { departmentId, allowedSectionIds } = await getFacultyDepartmentContext(req);
+    filter.departmentId = departmentId;
+    effectiveQuery.departmentId = departmentId.toString();
+    if (req.user?.role === 'CLASS_ADVISOR' || req.user?.role === 'FACULTY') {
+      if (effectiveQuery.sectionId && !allowedSectionIds.includes(String(effectiveQuery.sectionId))) {
+        throw ApiError.forbidden('You are not assigned to this section');
+      }
+      if (!effectiveQuery.sectionId) {
+        filter.sectionId = { $in: allowedSectionIds };
+      }
+    }
+  }
+  const { title, columns, rows } = await generateReportRows(reportType, filter, effectiveQuery);
 
   if (format === 'excel' || format === 'xlsx') {
     const workbook = new ExcelJS.Workbook();

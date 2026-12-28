@@ -34,7 +34,6 @@ import parentRoutes from './routes/parentRoutes';
 import securityRoutes from './routes/securityRoutes';
 import timetableRoutes from './routes/timetableRoutes';
 import attendanceRoutes from './routes/attendanceRoutes';
-import qrAttendanceRoutes from './routes/qrAttendanceRoutes';
 import attendanceCorrectionRoutes from './routes/attendanceCorrectionRoutes';
 import gateEntryRoutes from './routes/gateEntryRoutes';
 import lateEntryRoutes from './routes/lateEntryRoutes';
@@ -132,7 +131,6 @@ export function createApp() {
   app.use('/api/v1/security', securityRoutes);
   app.use('/api/v1/timetables', timetableRoutes);
   app.use('/api/v1/attendance', attendanceRoutes);
-  app.use('/api/v1/qr-attendance', qrAttendanceRoutes);
   app.use('/api/v1/attendance-corrections', attendanceCorrectionRoutes);
   app.use('/api/v1/gate-entries', gateEntryRoutes);
   app.use('/api/v1/late-entries', lateEntryRoutes);

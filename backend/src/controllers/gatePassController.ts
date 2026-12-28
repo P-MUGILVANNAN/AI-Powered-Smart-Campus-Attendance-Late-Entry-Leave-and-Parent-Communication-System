@@ -5,6 +5,8 @@ import { asyncHandler } from '../utils/asyncHandler';
 import { buildPagination, parsePaginationQuery, sendSuccess } from '../utils/ApiResponse';
 import { ApiError } from '../utils/ApiError';
 import { resolveInstitutionFilter } from '../middleware/auth';
+import { getParentLinkedStudentIds } from '../utils/parentAccess';
+import { getFacultyDepartmentContext, isDepartmentScopedRole } from '../utils/departmentAccess';
 import {
   EarlyExit,
   GateEntry,
@@ -25,6 +27,25 @@ export const listGatePasses = asyncHandler(async (req: Request, res: Response) =
   if (req.user?.role === 'STUDENT') {
     const stu = await Student.findOne({ userId: req.user.userId });
     if (stu) filter.studentId = stu._id;
+  } else if (req.user?.role === 'PARENT') {
+    const { linkedStudentIds } = await getParentLinkedStudentIds(
+      req.user.userId,
+      req.query.studentId as string | undefined
+    );
+    filter.studentId = req.query.studentId ? req.query.studentId : { $in: linkedStudentIds };
+  } else if (req.user?.role === 'SECURITY') {
+    const allowedStatuses = ['APPROVED', 'USED', 'CLOSED'];
+    if (req.query.status && allowedStatuses.includes(String(req.query.status))) {
+      filter.status = req.query.status;
+    } else {
+      filter.status = { $in: allowedStatuses };
+    }
+  } else if (isDepartmentScopedRole(req.user?.role)) {
+    const { departmentId, allowedSectionIds } = await getFacultyDepartmentContext(req);
+    filter.departmentId = departmentId;
+    if (req.user?.role === 'FACULTY' || req.user?.role === 'CLASS_ADVISOR') {
+      filter.sectionId = { $in: allowedSectionIds };
+    }
   }
 
   const [items, total] = await Promise.all([
@@ -83,6 +104,19 @@ export const reviewGatePass = asyncHandler(async (req: Request, res: Response) =
     ...resolveInstitutionFilter(req),
   });
   if (!gatePass) throw ApiError.notFound('Gate pass not found');
+
+  if (isDepartmentScopedRole(req.user?.role)) {
+    const { departmentId, allowedSectionIds } = await getFacultyDepartmentContext(req);
+    if (gatePass.departmentId.toString() !== departmentId.toString()) {
+      throw ApiError.forbidden('Access denied. You can only review gate passes in your assigned department.');
+    }
+    if (
+      (req.user?.role === 'FACULTY' || req.user?.role === 'CLASS_ADVISOR') &&
+      !allowedSectionIds.includes(gatePass.sectionId.toString())
+    ) {
+      throw ApiError.forbidden('Access denied. You can only review gate passes in your assigned classes.');
+    }
+  }
 
   gatePass.status = action;
   gatePass.approvedByUserId = req.user?.userId as unknown as typeof gatePass.approvedByUserId;
@@ -265,6 +299,23 @@ export const listEarlyExits = asyncHandler(async (req: Request, res: Response) =
   const { page, limit, skip } = parsePaginationQuery(req.query);
   const filter: Record<string, unknown> = resolveInstitutionFilter(req);
   if (req.query.dateString) filter.dateString = req.query.dateString;
+
+  if (req.user?.role === 'STUDENT') {
+    const stu = await Student.findOne({ userId: req.user.userId }).lean();
+    filter.studentId = stu ? stu._id : null;
+  } else if (req.user?.role === 'PARENT') {
+    const { linkedStudentIds } = await getParentLinkedStudentIds(
+      req.user.userId,
+      req.query.studentId as string | undefined
+    );
+    filter.studentId = req.query.studentId ? req.query.studentId : { $in: linkedStudentIds };
+  } else if (isDepartmentScopedRole(req.user?.role)) {
+    const { departmentId, allowedSectionIds } = await getFacultyDepartmentContext(req);
+    filter.departmentId = departmentId;
+    if (req.user?.role === 'FACULTY' || req.user?.role === 'CLASS_ADVISOR') {
+      filter.sectionId = { $in: allowedSectionIds };
+    }
+  }
 
   const [items, total] = await Promise.all([
     EarlyExit.find(filter)

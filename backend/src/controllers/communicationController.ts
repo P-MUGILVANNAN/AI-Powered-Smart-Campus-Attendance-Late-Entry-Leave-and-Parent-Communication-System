@@ -3,14 +3,19 @@ import { asyncHandler } from '../utils/asyncHandler';
 import { buildPagination, parsePaginationQuery, sendSuccess } from '../utils/ApiResponse';
 import { ApiError } from '../utils/ApiError';
 import { resolveInstitutionFilter, resolveWriteInstitutionId } from '../middleware/auth';
+import { getParentLinkedStudentIds } from '../utils/parentAccess';
+import { assertStudentInDepartmentScope, getFacultyDepartmentContext, isDepartmentScopedRole } from '../utils/departmentAccess';
 import {
   Announcement,
+  AttendancePolicy,
   AuditLog,
   ContactEnquiry,
   Conversation,
   CounsellingRecord,
   Faculty,
   FollowUp,
+  LateEntryPolicy,
+  LeavePolicy,
   Message,
   Notification,
   NotificationDelivery,
@@ -26,6 +31,15 @@ export const listNotifications = asyncHandler(async (req: Request, res: Response
   const filter: Record<string, unknown> = { recipientUserId: req.user?.userId };
   if (req.query.isRead !== undefined) filter.isRead = req.query.isRead === 'true';
   if (req.query.category) filter.category = req.query.category;
+  if (req.user?.role === 'PARENT' && typeof req.query.studentId === 'string' && req.query.studentId) {
+    await getParentLinkedStudentIds(req.user.userId, req.query.studentId);
+    filter.studentId = req.query.studentId;
+  } else if (isDepartmentScopedRole(req.user?.role) && typeof req.query.studentId === 'string' && req.query.studentId) {
+    const stu = await Student.findById(req.query.studentId);
+    if (!stu) throw ApiError.notFound('Student not found');
+    await assertStudentInDepartmentScope(req, stu);
+    filter.studentId = req.query.studentId;
+  }
 
   const [items, total, unreadCount] = await Promise.all([
     Notification.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
@@ -281,9 +295,16 @@ export const listCounselling = asyncHandler(async (req: Request, res: Response) 
   if (req.query.status) filter.status = req.query.status;
   if (req.query.studentId) filter.studentId = req.query.studentId;
 
-  if (req.user?.role === 'HOD') {
-    const fac = await Faculty.findOne({ userId: req.user.userId });
-    if (fac) filter.departmentId = fac.departmentId;
+  if (isDepartmentScopedRole(req.user?.role)) {
+    const { departmentId, allowedSectionIds } = await getFacultyDepartmentContext(req);
+    filter.departmentId = departmentId;
+    if (req.user?.role === 'FACULTY' || req.user?.role === 'CLASS_ADVISOR') {
+      const sectionStudentIds = await Student.find({
+        departmentId,
+        sectionId: { $in: allowedSectionIds },
+      }).distinct('_id');
+      filter.studentId = { $in: sectionStudentIds };
+    }
   }
 
   const [items, total] = await Promise.all([
@@ -314,9 +335,14 @@ export const createCounselling = asyncHandler(async (req: Request, res: Response
   });
 
   let departmentId = req.body.departmentId;
-  if (!departmentId && req.body.studentId) {
-    const stu = await Student.findById(req.body.studentId).select('departmentId').lean();
-    if (stu) departmentId = stu.departmentId;
+  if (req.body.studentId) {
+    const stu = await Student.findById(req.body.studentId);
+    if (!stu) throw ApiError.notFound('Student not found');
+    await assertStudentInDepartmentScope(req, stu);
+    if (!departmentId) departmentId = stu.departmentId;
+  } else if (isDepartmentScopedRole(req.user?.role)) {
+    const ctx = await getFacultyDepartmentContext(req);
+    departmentId = ctx.departmentId;
   }
 
   const record = await CounsellingRecord.create({
@@ -333,6 +359,12 @@ export const updateCounselling = asyncHandler(async (req: Request, res: Response
     _id: req.params.id,
     ...resolveInstitutionFilter(req),
   };
+  const existing = await CounsellingRecord.findOne(filter);
+  if (!existing) throw ApiError.notFound('Counselling record not found');
+  if (isDepartmentScopedRole(req.user?.role)) {
+    const stu = await Student.findById(existing.studentId);
+    if (stu) await assertStudentInDepartmentScope(req, stu);
+  }
   const record = await CounsellingRecord.findOneAndUpdate(
     filter,
     {
@@ -357,6 +389,12 @@ export const deleteCounselling = asyncHandler(async (req: Request, res: Response
     _id: req.params.id,
     ...resolveInstitutionFilter(req),
   };
+  const existingDel = await CounsellingRecord.findOne(filter);
+  if (!existingDel) throw ApiError.notFound('Counselling record not found');
+  if (isDepartmentScopedRole(req.user?.role)) {
+    const stu = await Student.findById(existingDel.studentId);
+    if (stu) await assertStudentInDepartmentScope(req, stu);
+  }
   const record = await CounsellingRecord.findOneAndDelete(filter);
   if (!record) throw ApiError.notFound('Counselling record not found');
   await FollowUp.deleteMany({ counsellingRecordId: record._id });
@@ -427,40 +465,254 @@ export const updateEnquiryStatus = asyncHandler(async (req: Request, res: Respon
 });
 
 // SYSTEM SETTINGS
+export const DEFAULT_SYSTEM_SETTINGS: Record<string, Record<string, unknown>> = {
+  general: {
+    institutionName: 'CampusSync University',
+    institutionLogo: '',
+    academicYear: '2025-2026',
+    timezone: 'Asia/Kolkata',
+    dateTimeFormat: 'DD/MM/YYYY hh:mm A',
+  },
+  attendance: {
+    minimumAttendancePercentage: 75,
+    attendanceMarkingDeadlineMinutes: 15,
+    allowFacultyDraftSave: true,
+    requireAdminApproval: true,
+    preventDuplicateAttendance: true,
+    lateCountsAsPresent: true,
+  },
+  late_entry: {
+    collegeReportingTime: '09:00',
+    gracePeriodMinutes: 10,
+    lateEntryThresholdMonthly: 3,
+    requireApprovalForLateEntry: false,
+    advisorReviewThresholdMonthly: 5,
+  },
+  leave: {
+    maxLeaveDurationDays: 30,
+    requireParentConfirmation: true,
+    hodEscalationDaysThreshold: 2,
+    requireSupportingDocument: true,
+    requireDocumentForMedicalDays: 2,
+  },
+  notification: {
+    attendanceAlerts: true,
+    lateEntryAlerts: true,
+    leaveNotifications: true,
+    parentNotifications: true,
+  },
+  ai: {
+    attendanceRiskThreshold: 75,
+    enablePredictions: true,
+    minimumPeriodsForPrediction: 5,
+    enableRecommendations: true,
+  },
+  security: {
+    sessionTimeoutMinutes: 15,
+    minPasswordLength: 8,
+    requireUppercaseAndNumber: true,
+    enforceRoleBasedPermissions: true,
+    maxFailedLoginAttempts: 5,
+    lockoutDurationMinutes: 15,
+  },
+};
+
+function sanitizeSettingsPayload(raw: Record<string, unknown>): Record<string, unknown> {
+  const copy = { ...raw };
+  delete copy.smtpPass;
+  delete copy.smsApiKey;
+  delete copy.whatsappAccessToken;
+  delete copy.password;
+  delete copy.secret;
+  return copy;
+}
+
+async function syncPolicyFromSettings(
+  institutionId: string | undefined,
+  category: string,
+  settings: Record<string, unknown>
+): Promise<void> {
+  if (!institutionId) return;
+  if (category === 'attendance') {
+    await AttendancePolicy.findOneAndUpdate(
+      { institutionId },
+      {
+        $set: {
+          ...(settings.minimumAttendancePercentage !== undefined
+            ? { minimumAttendancePercentage: Number(settings.minimumAttendancePercentage) }
+            : {}),
+          ...(settings.attendanceMarkingDeadlineMinutes !== undefined
+            ? { attendanceWindowMinutes: Number(settings.attendanceMarkingDeadlineMinutes) }
+            : {}),
+          ...(settings.lateCountsAsPresent !== undefined
+            ? { lateCountsAsPresent: Boolean(settings.lateCountsAsPresent) }
+            : {}),
+        },
+      },
+      { upsert: true }
+    );
+  } else if (category === 'late_entry') {
+    await LateEntryPolicy.findOneAndUpdate(
+      { institutionId },
+      {
+        $set: {
+          ...(settings.collegeReportingTime !== undefined
+            ? { collegeStartTime: String(settings.collegeReportingTime) }
+            : {}),
+          ...(settings.gracePeriodMinutes !== undefined
+            ? { gracePeriodMinutes: Number(settings.gracePeriodMinutes) }
+            : {}),
+          ...(settings.lateEntryThresholdMonthly !== undefined
+            ? { warningThresholdMonthly: Number(settings.lateEntryThresholdMonthly) }
+            : {}),
+          ...(settings.advisorReviewThresholdMonthly !== undefined
+            ? { advisorReviewThresholdMonthly: Number(settings.advisorReviewThresholdMonthly) }
+            : {}),
+        },
+      },
+      { upsert: true }
+    );
+  } else if (category === 'leave') {
+    await LeavePolicy.findOneAndUpdate(
+      { institutionId },
+      {
+        $set: {
+          ...(settings.maxLeaveDurationDays !== undefined
+            ? { maxLeaveDurationDays: Number(settings.maxLeaveDurationDays) }
+            : {}),
+          ...(settings.requireParentConfirmation !== undefined
+            ? { requireParentConfirmation: Boolean(settings.requireParentConfirmation) }
+            : {}),
+          ...(settings.hodEscalationDaysThreshold !== undefined
+            ? { hodEscalationDaysThreshold: Number(settings.hodEscalationDaysThreshold) }
+            : {}),
+          ...(settings.requireDocumentForMedicalDays !== undefined
+            ? { requireDocumentForMedicalDays: Number(settings.requireDocumentForMedicalDays) }
+            : {}),
+        },
+      },
+      { upsert: true }
+    );
+  }
+}
+
 export const getSettings = asyncHandler(async (req: Request, res: Response) => {
   const filter: Record<string, unknown> =
     req.user?.role === 'SUPER_ADMIN' && !req.query.institutionId
       ? {}
       : resolveInstitutionFilter(req);
 
-  if (req.query.category) filter.category = req.query.category;
+  const category = typeof req.query.category === 'string' ? req.query.category : undefined;
+  if (category) {
+    if (!DEFAULT_SYSTEM_SETTINGS[category]) {
+      throw ApiError.badRequest('Invalid settings category');
+    }
+    filter.category = category;
+  }
+
   const settings = await SystemSetting.find(filter).lean();
 
-  // Strip sensitive secret fields before returning
+  if (category && settings.length === 0) {
+    return sendSuccess(
+      res,
+      [
+        {
+          category,
+          scope: req.user?.institutionId ? 'institution' : 'global',
+          settings: { ...DEFAULT_SYSTEM_SETTINGS[category] },
+        },
+      ],
+      'Default settings retrieved'
+    );
+  }
+
+  // Merge defaults and strip sensitive secret fields before returning
   const sanitized = settings.map((s) => {
-    const copy = { ...s.settings };
-    delete copy.smtpPass;
-    delete copy.smsApiKey;
-    delete copy.whatsappAccessToken;
-    return { ...s, settings: copy };
+    const defaults = DEFAULT_SYSTEM_SETTINGS[s.category] || {};
+    return {
+      ...s,
+      settings: sanitizeSettingsPayload({ ...defaults, ...(s.settings || {}) }),
+    };
   });
 
   return sendSuccess(res, sanitized, 'Settings retrieved');
 });
 
 export const upsertSetting = asyncHandler(async (req: Request, res: Response) => {
-  const institutionId =
-    req.user?.role === 'SUPER_ADMIN' ? req.body.institutionId : req.user?.institutionId;
-  const scope = institutionId ? 'institution' : 'global';
   const { category, settings } = req.body;
+  if (!category || !DEFAULT_SYSTEM_SETTINGS[category]) {
+    throw ApiError.badRequest('Valid settings category is required');
+  }
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
+    throw ApiError.badRequest('Settings payload must be an object');
+  }
+
+  const institutionId =
+    req.user?.role === 'SUPER_ADMIN'
+      ? (req.body.institutionId as string | undefined) || req.user?.institutionId
+      : await resolveWriteInstitutionId(req);
+  const scope = institutionId ? 'institution' : 'global';
+
+  const merged = sanitizeSettingsPayload({
+    ...DEFAULT_SYSTEM_SETTINGS[category],
+    ...settings,
+  });
 
   const updated = await SystemSetting.findOneAndUpdate(
     { institutionId: institutionId || null, scope, category },
-    { $set: { settings, updatedBy: req.user?.userId } },
+    { $set: { settings: merged, updatedBy: req.user?.userId } },
     { upsert: true, new: true }
-  );
+  ).lean();
 
-  return sendSuccess(res, updated, 'Settings saved');
+  await syncPolicyFromSettings(institutionId, category, merged);
+
+  await AuditLog.create({
+    institutionId: institutionId || undefined,
+    actorId: req.user?.userId,
+    actorRole: req.user?.role,
+    action: 'UPDATE_SETTINGS',
+    resourceType: 'SystemSetting',
+    resourceId: updated._id.toString(),
+    description: `Updated ${category} system settings`,
+    ipAddress: req.ip,
+  });
+
+  return sendSuccess(res, updated, 'Settings saved successfully');
+});
+
+export const resetSetting = asyncHandler(async (req: Request, res: Response) => {
+  const { category } = req.body;
+  if (!category || !DEFAULT_SYSTEM_SETTINGS[category]) {
+    throw ApiError.badRequest('Valid settings category is required');
+  }
+
+  const institutionId =
+    req.user?.role === 'SUPER_ADMIN'
+      ? (req.body.institutionId as string | undefined) || req.user?.institutionId
+      : await resolveWriteInstitutionId(req);
+  const scope = institutionId ? 'institution' : 'global';
+
+  const defaults = { ...DEFAULT_SYSTEM_SETTINGS[category] };
+  const updated = await SystemSetting.findOneAndUpdate(
+    { institutionId: institutionId || null, scope, category },
+    { $set: { settings: defaults, updatedBy: req.user?.userId } },
+    { upsert: true, new: true }
+  ).lean();
+
+  await syncPolicyFromSettings(institutionId, category, defaults);
+
+  await AuditLog.create({
+    institutionId: institutionId || undefined,
+    actorId: req.user?.userId,
+    actorRole: req.user?.role,
+    action: 'RESET_SETTINGS',
+    resourceType: 'SystemSetting',
+    resourceId: updated._id.toString(),
+    description: `Reset ${category} system settings to defaults`,
+    ipAddress: req.ip,
+  });
+
+  return sendSuccess(res, updated, 'Settings reset to defaults');
 });
 
 // AUDIT LOGS

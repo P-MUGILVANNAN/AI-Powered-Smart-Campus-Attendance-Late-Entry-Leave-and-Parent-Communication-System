@@ -2,6 +2,8 @@ import { Request, Response } from 'express';
 import mongoose from 'mongoose';
 import { asyncHandler } from '../utils/asyncHandler';
 import { sendSuccess } from '../utils/ApiResponse';
+import { ApiError } from '../utils/ApiError';
+import { getFacultyDepartmentContext } from '../utils/departmentAccess';
 import { resolveInstitutionFilter } from '../middleware/auth';
 import {
   Announcement,
@@ -88,8 +90,32 @@ export const getDashboardStats = asyncHandler(async (req: Request, res: Response
       })
       .lean();
 
+    const requestedStudentId = typeof req.query.studentId === 'string' ? req.query.studentId : undefined;
+    if (requestedStudentId) {
+      const isLinked = links.some(
+        (l) => (l.studentId as unknown as { _id: { toString(): string } })?._id?.toString() === requestedStudentId
+      );
+      if (!isLinked) {
+        throw ApiError.forbidden('Access denied. You can only access your linked student.');
+      }
+    }
+
+    if (links.length === 0) {
+      return sendSuccess(
+        res,
+        {
+          role,
+          parent,
+          children: [],
+          selectedChildData: null,
+          message: 'No student is linked to your account. Please contact the administrator.',
+        },
+        'No student is linked to your account. Please contact the administrator.'
+      );
+    }
+
     const selectedChildId =
-      (req.query.studentId as string) ||
+      requestedStudentId ||
       (links[0]?.studentId as unknown as { _id: { toString(): string } })?._id?.toString();
 
     let selectedChildData = null;
@@ -162,10 +188,7 @@ export const getDashboardStats = asyncHandler(async (req: Request, res: Response
   }
 
   if (role === 'FACULTY' || role === 'CLASS_ADVISOR') {
-    const faculty = await Faculty.findOne({ userId: req.user?.userId }).lean();
-    if (!faculty) {
-      return sendSuccess(res, { role, kpis: {} }, 'Faculty dashboard retrieved');
-    }
+    const { faculty } = await getFacultyDepartmentContext(req);
 
     const [assignments, advisorClasses, sessionsToday, pendingLeaves, announcements] =
       await Promise.all([
@@ -217,8 +240,8 @@ export const getDashboardStats = asyncHandler(async (req: Request, res: Response
   // SUPER_ADMIN, COLLEGE_ADMIN, HOD
   const deptFilter = { ...instFilter };
   if (role === 'HOD') {
-    const fac = await Faculty.findOne({ userId: req.user?.userId });
-    if (fac) deptFilter.departmentId = fac.departmentId;
+    const { departmentId } = await getFacultyDepartmentContext(req);
+    deptFilter.departmentId = departmentId;
   }
   const aggDeptFilter: Record<string, unknown> = { ...deptFilter };
   for (const key of ['institutionId', 'departmentId']) {
