@@ -27,6 +27,8 @@ const INITIAL_PARENT_FORM = {
 
 export function ParentsPage() {
   const currentUser = useAuthStore((s) => s.user);
+  const canCreateParent = ['SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD'].includes(currentUser?.role || '');
+  const canManageParent = ['SUPER_ADMIN', 'COLLEGE_ADMIN'].includes(currentUser?.role || '');
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(10);
   const [search, setSearch] = useState('');
@@ -195,48 +197,54 @@ export function ParentsPage() {
           >
             <Eye className="w-4 h-4" />
           </button>
-          <button
-            type="button"
-            onClick={() => openEditModal(r)}
-            className="p-1.5 rounded-lg text-[#475569] hover:bg-slate-100"
-            title="Edit Parent"
-            aria-label="Edit Parent"
-          >
-            <Pencil className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setResetTarget(r);
-              setResetForm({ newPassword: '', confirmPassword: '' });
-              setResetError('');
-            }}
-            className="p-1.5 rounded-lg text-amber-600 hover:bg-amber-50"
-            title="Reset Password"
-            aria-label="Reset Password"
-          >
-            <KeyRound className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setDeleteTarget(r)}
-            className="p-1.5 rounded-lg text-[#DC2626] hover:bg-red-50"
-            title="Delete Parent"
-            aria-label="Delete Parent"
-          >
-            <Trash2 className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setLinkForm({ parentId: r._id, relationship: 'Father' });
-              setLinkOpen(true);
-            }}
-            className="inline-flex items-center gap-1 text-xs px-2 py-1 rounded border border-[#E2E8F0] hover:bg-slate-50 ml-1"
-            title="Link Child"
-          >
-            <Link2 className="w-3.5 h-3.5" /> Link
-          </button>
+          {canManageParent && (
+            <>
+              <button
+                type="button"
+                onClick={() => openEditModal(r)}
+                className="p-1.5 rounded-lg text-[#475569] hover:bg-slate-100"
+                title="Edit Parent"
+                aria-label="Edit Parent"
+              >
+                <Pencil className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setResetTarget(r);
+                  setResetForm({ newPassword: '', confirmPassword: '' });
+                  setResetError('');
+                }}
+                className="p-1.5 rounded-lg text-amber-600 hover:bg-amber-50"
+                title="Reset Password"
+                aria-label="Reset Password"
+              >
+                <KeyRound className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(r)}
+                className="p-1.5 rounded-lg text-[#DC2626] hover:bg-red-50"
+                title="Delete Parent"
+                aria-label="Delete Parent"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </>
+          )}
+          {canCreateParent && (
+            <button
+              type="button"
+              onClick={() => {
+                setLinkForm({ parentId: r._id, relationship: 'Father' });
+                setLinkOpen(true);
+              }}
+              className="inline-flex items-center gap-1 text-xs px-2 py-1 rounded border border-[#E2E8F0] hover:bg-slate-50 ml-1"
+              title="Link Child"
+            >
+              <Link2 className="w-3.5 h-3.5" /> Link
+            </button>
+          )}
         </div>
       ),
     },
@@ -253,13 +261,15 @@ export function ParentsPage() {
             <h1 className="text-2xl font-bold text-[#0F172A] dark:text-white">Parent Management</h1>
             <p className="text-sm text-[#64748B]">Manage parent accounts and link guardians to their children.</p>
           </div>
-          <button
-            type="button"
-            onClick={() => setAddOpen(true)}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold shadow-sm"
-          >
-            <Plus className="w-4 h-4" /> Add Parent
-          </button>
+          {canCreateParent && (
+            <button
+              type="button"
+              onClick={() => setAddOpen(true)}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold shadow-sm"
+            >
+              <Plus className="w-4 h-4" /> Add Parent
+            </button>
+          )}
         </div>
 
         <DataTable
