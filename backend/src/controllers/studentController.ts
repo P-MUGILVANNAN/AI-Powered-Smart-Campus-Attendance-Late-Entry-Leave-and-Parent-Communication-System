@@ -220,6 +220,13 @@ export const createStudent = asyncHandler(async (req: Request, res: Response) =>
     password,
   } = req.body;
 
+  if (req.user?.role === 'HOD') {
+    const { departmentId: hodDeptId } = await getFacultyDepartmentContext(req);
+    if (departmentId && departmentId.toString() !== hodDeptId.toString()) {
+      throw ApiError.forbidden('HOD can only add students in their own department');
+    }
+  }
+
   const institutionId = await resolveWriteInstitutionId(req, { departmentId });
 
   const existingUser = await User.findOne({ email: email.toLowerCase() });

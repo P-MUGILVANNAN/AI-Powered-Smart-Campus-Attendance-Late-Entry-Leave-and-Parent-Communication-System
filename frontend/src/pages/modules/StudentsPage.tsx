@@ -62,6 +62,8 @@ const PHONE_REGEX = /^[+\d\s()-]{7,20}$/;
 
 export function StudentsPage() {
   const currentUser = useAuthStore((s) => s.user);
+  const canCreateStudent = ['SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD'].includes(currentUser?.role || '');
+  const canManageStudent = ['SUPER_ADMIN', 'COLLEGE_ADMIN'].includes(currentUser?.role || '');
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(10);
   const [search, setSearch] = useState('');
@@ -336,38 +338,42 @@ export function StudentsPage() {
           >
             <Eye className="w-4 h-4" />
           </button>
-          <button
-            type="button"
-            onClick={() => openEditModal(r)}
-            className="p-1.5 rounded-lg text-[#475569] hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-            title="Edit Student"
-            aria-label="Edit Student"
-          >
-            <Pencil className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setResetTarget(r);
-              setResetForm({ newPassword: '', confirmPassword: '' });
-              setResetError('');
-              setShowResetPassword(false);
-            }}
-            className="p-1.5 rounded-lg text-[#4F46E5] hover:bg-indigo-50 dark:hover:bg-indigo-950/40 transition-colors"
-            title="Reset Password"
-            aria-label="Reset Password"
-          >
-            <KeyRound className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setDeleteTarget(r)}
-            className="p-1.5 rounded-lg text-[#DC2626] hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors"
-            title="Delete Student"
-            aria-label="Delete Student"
-          >
-            <Trash2 className="w-4 h-4" />
-          </button>
+          {canManageStudent && (
+            <>
+              <button
+                type="button"
+                onClick={() => openEditModal(r)}
+                className="p-1.5 rounded-lg text-[#475569] hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                title="Edit Student"
+                aria-label="Edit Student"
+              >
+                <Pencil className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setResetTarget(r);
+                  setResetForm({ newPassword: '', confirmPassword: '' });
+                  setResetError('');
+                  setShowResetPassword(false);
+                }}
+                className="p-1.5 rounded-lg text-[#4F46E5] hover:bg-indigo-50 dark:hover:bg-indigo-950/40 transition-colors"
+                title="Reset Password"
+                aria-label="Reset Password"
+              >
+                <KeyRound className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(r)}
+                className="p-1.5 rounded-lg text-[#DC2626] hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors"
+                title="Delete Student"
+                aria-label="Delete Student"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </>
+          )}
         </div>
       ),
     },
@@ -384,13 +390,15 @@ export function StudentsPage() {
             <h1 className="text-2xl font-bold text-[#0F172A] dark:text-white">Students</h1>
             <p className="text-sm text-[#64748B]">Manage student profiles, login credentials, academic enrolments, and parent contacts.</p>
           </div>
-          <button
-            type="button"
-            onClick={() => setAddOpen(true)}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold transition-colors shadow-sm"
-          >
-            <Plus className="w-4 h-4" /> Add Student
-          </button>
+          {canCreateStudent && (
+            <button
+              type="button"
+              onClick={() => setAddOpen(true)}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold transition-colors shadow-sm"
+            >
+              <Plus className="w-4 h-4" /> Add Student
+            </button>
+          )}
         </div>
 
         {isError ? (

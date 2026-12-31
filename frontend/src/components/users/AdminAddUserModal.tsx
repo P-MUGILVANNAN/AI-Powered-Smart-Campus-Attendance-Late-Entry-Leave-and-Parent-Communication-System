@@ -58,6 +58,7 @@ const INITIAL_FORM = {
 export function AdminAddUserModal({ open, onClose, defaultRole = 'STUDENT' }: AdminAddUserModalProps) {
   const currentUser = useAuthStore((s) => s.user);
   const isSuperAdmin = currentUser?.role === 'SUPER_ADMIN';
+  const isHod = currentUser?.role === 'HOD';
   const qc = useQueryClient();
   const addToast = useToastStore((s) => s.addToast);
 
@@ -270,8 +271,8 @@ export function AdminAddUserModal({ open, onClose, defaultRole = 'STUDENT' }: Ad
                 className={inputClass}
               >
                 <option value="STUDENT">Student</option>
-                <option value="FACULTY">Faculty</option>
-                <option value="SECURITY">Security</option>
+                {!isHod && <option value="FACULTY">Faculty</option>}
+                {!isHod && <option value="SECURITY">Security</option>}
                 <option value="PARENT">Parent</option>
                 {isSuperAdmin && <option value="COLLEGE_ADMIN">Admin</option>}
                 {isSuperAdmin && <option value="SUPER_ADMIN">Super Admin</option>}

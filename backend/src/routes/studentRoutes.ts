@@ -33,7 +33,7 @@ router.get(
   authorize('SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD', 'FACULTY', 'CLASS_ADVISOR', 'SECURITY'),
   studentController.listStudents
 );
-router.post('/', authorize('SUPER_ADMIN', 'COLLEGE_ADMIN'), studentController.createStudent);
+router.post('/', authorize('SUPER_ADMIN', 'COLLEGE_ADMIN', 'HOD'), studentController.createStudent);
 router.get('/:id', studentController.getStudentById);
 router.get('/:id/details', studentController.getStudentFullDetails);
 router.get('/:id/qr-id', studentController.getStudentQrCode);

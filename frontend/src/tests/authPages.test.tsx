@@ -136,4 +136,13 @@ describe('Authentication Pages & Navigation', () => {
       expect(screen.getByTestId('auth-current-path')).toHaveTextContent(expectedPath);
     });
   });
+
+  it('autofills both email and password when clicking a development demo user', () => {
+    renderAuthFlow('/login');
+
+    fireEvent.click(screen.getByRole('button', { name: /Super Admin/i }));
+
+    expect(screen.getByLabelText(/Email or Institutional ID/i)).toHaveValue('superadmin@campussync.example');
+    expect(screen.getByLabelText(/^Password$/i)).toHaveValue('Demo@2026!');
+  });
 });

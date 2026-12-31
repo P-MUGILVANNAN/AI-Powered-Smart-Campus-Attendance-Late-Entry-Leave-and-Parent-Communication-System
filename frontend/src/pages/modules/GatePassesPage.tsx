@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Check, Plus, QrCode, ShieldCheck } from 'lucide-react';
+import { Check, Plus, QrCode, ShieldCheck, X } from 'lucide-react';
 import { DashboardLayout } from '../../components/layout/DashboardLayout';
 import { DataTable } from '../../components/ui/DataTable';
 import { Modal } from '../../components/ui/Modal';
@@ -15,6 +15,8 @@ export function GatePassesPage() {
   const [page, setPage] = useState(1);
   const [reqOpen, setReqOpen] = useState(false);
   const [verifyOpen, setVerifyOpen] = useState(false);
+  const [rejectTarget, setRejectTarget] = useState<any>(null);
+  const [rejectionReason, setRejectionReason] = useState('');
   const [passCodeInput, setPassCodeInput] = useState('');
   const [form, setForm] = useState({ requestedExitTime: '14:00', expectedReturnTime: '16:30', reason: '' });
   const qc = useQueryClient();
@@ -57,6 +59,19 @@ export function GatePassesPage() {
       addToast('success', 'Gate pass approved');
       qc.invalidateQueries({ queryKey: ['gate-passes'] });
     },
+    onError: (err: any) => addToast('error', err?.response?.data?.message || 'Approval failed'),
+  });
+
+  const rejectPass = useMutation({
+    mutationFn: async ({ id, reason }: { id: string; reason: string }) =>
+      api.patch(`/gate-passes/${id}/review`, { action: 'REJECTED', rejectionReason: reason }),
+    onSuccess: () => {
+      addToast('success', 'Gate pass rejected');
+      setRejectTarget(null);
+      setRejectionReason('');
+      qc.invalidateQueries({ queryKey: ['gate-passes'] });
+    },
+    onError: (err: any) => addToast('error', err?.response?.data?.message || 'Rejection failed'),
   });
 
   const verifyPass = useMutation({
@@ -75,7 +90,18 @@ export function GatePassesPage() {
     { key: 'student', header: 'Student', render: (r: any) => r.studentId?.fullName || '-' },
     { key: 'dateString', header: 'Date' },
     { key: 'requestedExitTime', header: 'Exit Time' },
-    { key: 'reason', header: 'Reason' },
+    {
+      key: 'reason',
+      header: 'Reason',
+      render: (r: any) => (
+        <div>
+          <p>{r.reason || '-'}</p>
+          {r.status === 'REJECTED' && r.rejectionReason && (
+            <p className="text-[11px] text-[#DC2626] mt-0.5">Rejected: {r.rejectionReason}</p>
+          )}
+        </div>
+      ),
+    },
     { key: 'status', header: 'Status', render: (r: any) => <StatusBadge status={r.status} /> },
     {
       key: 'actions',
@@ -84,12 +110,24 @@ export function GatePassesPage() {
         <div className="flex items-center gap-1.5">
           {['CLASS_ADVISOR', 'HOD', 'COLLEGE_ADMIN', 'SUPER_ADMIN'].includes(user?.role || '') &&
             r.status === 'PENDING_ADVISOR' && (
-              <button
-                onClick={() => approvePass.mutate(r._id)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#16A34A] text-white text-xs"
-              >
-                <Check className="w-3 h-3" /> Approve
-              </button>
+              <>
+                <button
+                  onClick={() => approvePass.mutate(r._id)}
+                  disabled={approvePass.isPending}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#16A34A] hover:bg-emerald-700 text-white text-xs font-medium disabled:opacity-60"
+                >
+                  <Check className="w-3 h-3" /> Approve
+                </button>
+                <button
+                  onClick={() => {
+                    setRejectTarget(r);
+                    setRejectionReason('');
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#DC2626] hover:bg-red-700 text-white text-xs font-medium"
+                >
+                  <X className="w-3 h-3" /> Reject
+                </button>
+              </>
             )}
           {['SECURITY', 'COLLEGE_ADMIN', 'SUPER_ADMIN'].includes(user?.role || '') &&
             r.status === 'USED' && (
@@ -187,6 +225,62 @@ export function GatePassesPage() {
             <button type="submit" className="w-full py-2.5 rounded-lg bg-[#16A34A] text-white font-semibold text-sm flex items-center justify-center gap-2">
               <ShieldCheck className="w-4 h-4" /> Validate & Record Exit
             </button>
+          </form>
+        </Modal>
+
+        <Modal
+          open={Boolean(rejectTarget)}
+          onClose={() => {
+            setRejectTarget(null);
+            setRejectionReason('');
+          }}
+          title="Reject Gate Pass"
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!rejectTarget) return;
+              rejectPass.mutate({ id: rejectTarget._id, reason: rejectionReason.trim() });
+            }}
+            className="space-y-3"
+          >
+            <p className="text-xs text-[#64748B]">
+              Rejecting gate pass{' '}
+              <span className="font-mono font-semibold text-[#0F172A] dark:text-white">
+                {rejectTarget?.passCode}
+              </span>{' '}
+              for {rejectTarget?.studentId?.fullName || 'student'}.
+            </p>
+            <div>
+              <label className="block text-xs font-semibold mb-1">Rejection Reason *</label>
+              <textarea
+                required
+                rows={3}
+                placeholder="Enter reason for rejecting this gate pass..."
+                value={rejectionReason}
+                onChange={(e) => setRejectionReason(e.target.value)}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-900"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setRejectTarget(null);
+                  setRejectionReason('');
+                }}
+                className="px-4 py-2 rounded-lg border border-[#E2E8F0] text-sm font-medium text-[#475569]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={!rejectionReason.trim() || rejectPass.isPending}
+                className="px-4 py-2 rounded-lg bg-[#DC2626] hover:bg-red-700 text-white text-sm font-semibold disabled:opacity-60"
+              >
+                {rejectPass.isPending ? 'Rejecting...' : 'Confirm Reject'}
+              </button>
+            </div>
           </form>
         </Modal>
       </div>

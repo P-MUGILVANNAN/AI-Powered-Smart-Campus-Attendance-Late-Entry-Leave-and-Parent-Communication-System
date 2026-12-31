@@ -42,6 +42,14 @@ export const createParent = asyncHandler(async (req: Request, res: Response) => 
   const { fullName, email, mobileNumber, occupation, address, preferredChannel, password, studentId, relationship } =
     req.body;
 
+  if (req.user?.role === 'HOD' && studentId) {
+    const { departmentId: hodDeptId } = await getFacultyDepartmentContext(req);
+    const stu = await Student.findById(studentId).select('departmentId').lean();
+    if (!stu || stu.departmentId.toString() !== hodDeptId.toString()) {
+      throw ApiError.forbidden('HOD can only link parents to students in their own department');
+    }
+  }
+
   const institutionId = await resolveWriteInstitutionId(req, { studentId });
 
   const existing = await User.findOne({ email: email.toLowerCase() });
@@ -172,6 +180,13 @@ export const linkStudent = asyncHandler(async (req: Request, res: Response) => {
     Student.findById(studentId),
   ]);
   if (!parent || !student) throw ApiError.notFound('Parent or student not found');
+
+  if (req.user?.role === 'HOD') {
+    const { departmentId: hodDeptId } = await getFacultyDepartmentContext(req);
+    if (student.departmentId.toString() !== hodDeptId.toString()) {
+      throw ApiError.forbidden('HOD can only link parents to students in their own department');
+    }
+  }
 
   const link = await ParentStudentLink.findOneAndUpdate(
     { parentId, studentId },

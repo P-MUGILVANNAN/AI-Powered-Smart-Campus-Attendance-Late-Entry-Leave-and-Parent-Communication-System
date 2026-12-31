@@ -5,6 +5,7 @@ import { asyncHandler } from '../utils/asyncHandler';
 import { buildPagination, parsePaginationQuery, sendSuccess } from '../utils/ApiResponse';
 import { ApiError } from '../utils/ApiError';
 import { resolveInstitutionFilter, resolveWriteInstitutionId } from '../middleware/auth';
+import { getFacultyDepartmentContext } from '../utils/departmentAccess';
 import {
   AuditLog,
   Faculty,
@@ -105,8 +106,27 @@ export const createUser = asyncHandler(async (req: Request, res: Response) => {
     throw ApiError.forbidden('Only authorized Super Admin can create Admin accounts');
   }
 
+  let effectiveDepartmentId = departmentId;
+  if (req.user?.role === 'HOD') {
+    if (role !== 'STUDENT' && role !== 'PARENT') {
+      throw ApiError.forbidden('HOD can only create Student and Parent accounts');
+    }
+    const { departmentId: hodDeptId } = await getFacultyDepartmentContext(req);
+    if (role === 'STUDENT') {
+      if (departmentId && departmentId.toString() !== hodDeptId.toString()) {
+        throw ApiError.forbidden('HOD can only add students in their own department');
+      }
+      effectiveDepartmentId = hodDeptId.toString();
+    } else if (role === 'PARENT' && studentId) {
+      const stu = await Student.findById(studentId).select('departmentId').lean();
+      if (!stu || stu.departmentId.toString() !== hodDeptId.toString()) {
+        throw ApiError.forbidden('HOD can only link parents to students in their own department');
+      }
+    }
+  }
+
   const targetInstitutionId = await resolveWriteInstitutionId(req, {
-    departmentId,
+    departmentId: effectiveDepartmentId,
     studentId,
   });
 
